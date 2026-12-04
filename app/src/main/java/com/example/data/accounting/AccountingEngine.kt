@@ -73,8 +73,13 @@ object AccountingEngine {
      * Enforces the fundamental invariant: Total Debits == Total Credits.
      */
     suspend fun postTransaction(database: AppDatabase, transaction: Transaction): JournalEntry? {
-        if (transaction.status == "FAILED" || transaction.direction == "NONE" || transaction.amountMinor <= 0L) {
-            // Failed or balance-check transactions produce zero journal lines
+        if (transaction.status == "FAILED" ||
+            transaction.status == "REVIEW_NEEDED" ||
+            transaction.status == "REJECTED" ||
+            transaction.direction == "NONE" ||
+            transaction.amountMinor <= 0L
+        ) {
+            // Failed, unapproved, rejected, or balance-check transactions produce zero journal lines
             return null
         }
 
@@ -172,11 +177,17 @@ object AccountingEngine {
             }
 
             "REVERSAL", "REFUND" -> {
-                // Reversal: Reverse previous financial impact
-                val expCode = getExpenseAccountCode(transaction.categoryName)
-                val expAccount = ensureAccountExists(accountDao, expCode, transaction.categoryName, "EXPENSE")
-                lines.add(JournalLine(journalEntryId = entryId, accountId = walletAccount.id, accountCode = walletAccountCode, debitMinor = transaction.amountMinor, creditMinor = 0L, description = "Wallet re-credited via reversal"))
-                lines.add(JournalLine(journalEntryId = entryId, accountId = expAccount.id, accountCode = expCode, debitMinor = 0L, creditMinor = transaction.amountMinor, description = "Expense reversed"))
+                if (transaction.direction == "DEBIT") {
+                    val incCode = getIncomeAccountCode(transaction.categoryName)
+                    val incAccount = ensureAccountExists(accountDao, incCode, transaction.categoryName, "INCOME")
+                    lines.add(JournalLine(journalEntryId = entryId, accountId = incAccount.id, accountCode = incCode, debitMinor = transaction.amountMinor, creditMinor = 0L, description = "Income reversed"))
+                    lines.add(JournalLine(journalEntryId = entryId, accountId = walletAccount.id, accountCode = walletAccountCode, debitMinor = 0L, creditMinor = transaction.amountMinor, description = "Wallet debited via reversal"))
+                } else {
+                    val expCode = getExpenseAccountCode(transaction.categoryName)
+                    val expAccount = ensureAccountExists(accountDao, expCode, transaction.categoryName, "EXPENSE")
+                    lines.add(JournalLine(journalEntryId = entryId, accountId = walletAccount.id, accountCode = walletAccountCode, debitMinor = transaction.amountMinor, creditMinor = 0L, description = "Wallet re-credited via reversal"))
+                    lines.add(JournalLine(journalEntryId = entryId, accountId = expAccount.id, accountCode = expCode, debitMinor = 0L, creditMinor = transaction.amountMinor, description = "Expense reversed"))
+                }
             }
 
             else -> {
@@ -227,16 +238,24 @@ object AccountingEngine {
         name: String,
         type: String
     ): Account {
-        val existing = accountDao.getAccountByCode(code)
-        if (existing != null) return existing
+        val existingByCode = accountDao.getAccountByCode(code)
+        if (existingByCode != null) return existingByCode
+        val provider = if (code.startsWith("ASSET_")) code.removePrefix("ASSET_") else "INTERNAL"
+        if (code.startsWith("ASSET_")) {
+            val existingByProvider = accountDao.getAccountByProvider(provider)
+            if (existingByProvider != null) return existingByProvider
+        }
         val newAccount = Account(
-            provider = if (code.startsWith("ASSET_")) code.removePrefix("ASSET_") else "INTERNAL",
+            provider = provider,
             accountCode = code,
             accountName = name,
             accountType = type,
             openingBalanceMinor = 0L
         )
         val id = accountDao.insertAccount(newAccount)
-        return newAccount.copy(id = id)
+        if (id > 0L) return newAccount.copy(id = id)
+        return accountDao.getAccountByCode(code)
+            ?: accountDao.getAccountByProvider(provider)
+            ?: newAccount
     }
 }

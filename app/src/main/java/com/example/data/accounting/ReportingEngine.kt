@@ -43,6 +43,30 @@ data class DailyFinancialStatement(
 
 object ReportingEngine {
 
+    private fun computeCombinedWalletDelta(txns: List<Transaction>): Long {
+        var delta = 0L
+        for (t in txns) {
+            if (t.status != "SUCCESSFUL" && t.status != "REVERSED") continue
+            if (t.provider !in listOf("AIRTEL", "MTN", "CASH")) continue
+            when (t.direction) {
+                "CREDIT" -> {
+                    delta += t.amountMinor
+                    if (t.transactionType == "CASH_DEPOSIT" && t.provider != "CASH") {
+                        delta -= t.amountMinor
+                    }
+                    delta -= t.feeMinor
+                }
+                "DEBIT" -> {
+                    delta -= (t.amountMinor + t.feeMinor)
+                    if (t.transactionType == "CASH_WITHDRAWAL" && t.provider != "CASH") {
+                        delta += t.amountMinor
+                    }
+                }
+            }
+        }
+        return delta
+    }
+
     suspend fun generateDailyStatement(database: AppDatabase, targetDate: Long = System.currentTimeMillis()): DailyFinancialStatement {
         val transactionDao = database.transactionDao()
         val accountDao = database.accountDao()
@@ -60,7 +84,8 @@ object ReportingEngine {
         val endOfDay = cal.timeInMillis - 1
 
         val allTxns = transactionDao.getAllTransactions()
-        val dayTxns = allTxns.filter { it.transactionDate in startOfDay..endOfDay && it.status == "SUCCESSFUL" }
+        val postedTxns = allTxns.filter { it.status == "SUCCESSFUL" || it.status == "REVERSED" }
+        val dayTxns = postedTxns.filter { it.transactionDate in startOfDay..endOfDay }
 
         var received = 0L
         var earned = 0L
@@ -70,7 +95,8 @@ object ReportingEngine {
         var loanRepayments = 0L
         var cashWithdrawals = 0L
         var fees = 0L
-        var reversals = 0L
+        var creditReversals = 0L
+        var debitReversals = 0L
         var internalTransfers = 0L
 
         for (t in dayTxns) {
@@ -101,49 +127,58 @@ object ReportingEngine {
                     actualExpenses += t.amountMinor
                 }
                 "CASH_WITHDRAWAL" -> {
-                    // Physical cash received: not counted as consumption
                     cashWithdrawals += t.amountMinor
                 }
                 "LOAN_REPAYMENT" -> {
                     loanRepayments += t.amountMinor
                 }
                 "REVERSAL", "REFUND" -> {
-                    reversals += t.amountMinor
+                    if (t.direction == "DEBIT") {
+                        debitReversals += t.amountMinor
+                    } else {
+                        creditReversals += t.amountMinor
+                    }
                 }
             }
         }
 
-        // Account balances
+        // Exact balances at startOfDay and endOfDay
         val accounts = accountDao.getAllAccounts()
-        var openingTotal = 0L
-        for (a in accounts) {
-            openingTotal += a.openingBalanceMinor
-        }
-        val airtelBal = ReconciliationEngine.calculateRunningBalance(database, "AIRTEL")
-        val mtnBal = ReconciliationEngine.calculateRunningBalance(database, "MTN")
-        val cashBal = ReconciliationEngine.calculateRunningBalance(database, "CASH")
-        val closingTotal = airtelBal + mtnBal + cashBal
+        val baseOpeningTotal = accounts
+            .filter { it.provider in listOf("AIRTEL", "MTN", "CASH") }
+            .sumOf { it.openingBalanceMinor }
 
-        val netExternalFlow = (received + loans + reversals) - (sent + loanRepayments + fees)
-        val netEarned = (earned + received) - (actualExpenses + fees)
-        val netMovement = closingTotal - openingTotal
+        val priorDelta = computeCombinedWalletDelta(postedTxns.filter { it.transactionDate < startOfDay })
+        val dayDelta = computeCombinedWalletDelta(dayTxns)
+
+        val openingAtStartOfDay = baseOpeningTotal + priorDelta
+        val closingAtEndOfDay = openingAtStartOfDay + dayDelta
+        val netMovement = closingAtEndOfDay - openingAtStartOfDay
+
+        val netReceived = (received - debitReversals).coerceAtLeast(0L)
+        val netSent = (sent - creditReversals).coerceAtLeast(0L)
+        val netActualExpenses = (actualExpenses - creditReversals).coerceAtLeast(0L)
+        val totalReversals = creditReversals + debitReversals
+
+        val netExternalFlow = (received + loans + creditReversals) - (sent + loanRepayments + debitReversals + fees)
+        val netEarned = netReceived - (netActualExpenses + fees)
 
         val pendingReview = allTxns.count { it.needsReview }
         val unresolvedDiscrepancies = discrepancyDao.getUnresolvedDiscrepancies().size
 
         return DailyFinancialStatement(
             dateTimestamp = startOfDay,
-            openingBalanceTotalMinor = openingTotal,
-            closingBalanceTotalMinor = closingTotal,
-            externalMoneyReceivedMinor = received,
+            openingBalanceTotalMinor = openingAtStartOfDay,
+            closingBalanceTotalMinor = closingAtEndOfDay,
+            externalMoneyReceivedMinor = netReceived,
             earnedIncomeMinor = earned,
             loanProceedsMinor = loans,
-            externalMoneySentMinor = sent,
-            actualExpenditureMinor = actualExpenses,
+            externalMoneySentMinor = netSent,
+            actualExpenditureMinor = netActualExpenses,
             loanRepaymentsMinor = loanRepayments,
             cashWithdrawalsMinor = cashWithdrawals,
             feesMinor = fees,
-            reversalsMinor = reversals,
+            reversalsMinor = totalReversals,
             internalTransfersMinor = internalTransfers,
             pendingReviewCount = pendingReview,
             discrepancyCount = unresolvedDiscrepancies,

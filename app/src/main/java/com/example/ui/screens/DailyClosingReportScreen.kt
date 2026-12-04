@@ -13,36 +13,47 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.accounting.DailyFinancialStatement
 import com.example.data.model.Money
+import com.example.ui.components.AtmosphericGlassBackground
+import com.example.ui.components.GlassBox
+import com.example.ui.components.ScreenHeader
 import com.example.ui.theme.ElectricIndigo
+import com.example.ui.theme.ElectricIndigoLight
+import com.example.ui.theme.GlassBorderDefault
+import com.example.ui.theme.GlassBorderTop
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.MutedSilver
+import com.example.ui.theme.ObsidianDivider
+import com.example.ui.theme.ObsidianGlassChip
+import com.example.ui.theme.ObsidianHeroGradient
+import com.example.ui.theme.RestrainedGreen
+import com.example.ui.theme.RestrainedRed
+import com.example.ui.theme.RestrainedYellow
+import com.example.ui.theme.SoftWhite
+import com.example.ui.theme.SubtleGrey
 import com.example.ui.viewmodel.UiState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,282 +63,250 @@ import java.util.Locale
 fun DailyClosingReportScreen(
     uiState: UiState,
     onRefresh: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit = {}
 ) {
     val statement = uiState.dailyStatement
     val sdf = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.ENGLISH)
     val dateStr = sdf.format(Date(statement?.dateTimestamp ?: System.currentTimeMillis()))
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF050505)),
-        contentAlignment = Alignment.TopCenter
-    ) {
+    AtmosphericGlassBackground(modifier = modifier) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp)
-                .padding(16.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState())
                 .testTag("daily_closing_report_screen")
         ) {
-            // Header
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-            ) {
+            ScreenHeader(
+                titleLeading = "TODAY'S",
+                titleAccent = "SUMMARY",
+                subtitle = dateStr,
+                onBack = onBack,
+                trailingContent = {
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(ObsidianGlassChip)
+                            .border(1.dp, GlassBorderDefault, CircleShape)
+                            .testTag("refresh_daily_statement")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh Summary",
+                            tint = ElectricIndigoLight
+                        )
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (statement == null) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .background(ElectricIndigo.copy(alpha = 0.15f), CircleShape)
-                        .border(1.dp, ElectricIndigo.copy(alpha = 0.4f), CircleShape),
+                        .fillMaxWidth()
+                        .padding(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Assessment,
-                        contentDescription = "Daily Statement",
-                        tint = ElectricIndigo,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Text("Loading today's summary...", color = MutedSilver)
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f, fill = false)) {
+                return@Column
+            }
+
+            // Consolidated Opening & Closing Position
+            GlassBox(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.4f))),
+                backgroundBrush = ObsidianHeroGradient
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        text = "Daily Financial Statement",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "TOTAL BALANCE SUMMARY",
+                        color = ElectricIndigoLight,
+                        style = MaterialTheme.typography.labelMedium,
+                        letterSpacing = 1.sp
                     )
-                    Text(
-                        text = dateStr,
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Started Day With", color = MutedSilver, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = Money.format(statement.openingBalanceTotalMinor),
+                                color = SoftWhite,
+                                fontFamily = MonoFontFamily,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Ended Day With", color = MutedSilver, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = Money.format(statement.closingBalanceTotalMinor),
+                                color = SoftWhite,
+                                fontFamily = MonoFontFamily,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.testTag("refresh_daily_statement")
-                ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = "Refresh",
-                    tint = ElectricIndigo
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Text(
+                text = "TODAY'S TOTALS",
+                color = MutedSilver,
+                style = MaterialTheme.typography.labelMedium,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowMetricCard(
+                    title = "Net Cash Flow",
+                    amountMinor = statement.netExternalCashFlowMinor,
+                    subtitle = "Money in minus money out",
+                    modifier = Modifier.weight(1f)
+                )
+                FlowMetricCard(
+                    title = "Total Spent",
+                    amountMinor = statement.actualExpenditureMinor,
+                    subtitle = "Purchases & bills",
+                    isNegativeBad = true,
+                    modifier = Modifier.weight(1f)
                 )
             }
-        }
 
-        if (statement == null) {
-            Box(
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowMetricCard(
+                    title = "Money Received",
+                    amountMinor = statement.externalMoneyReceivedMinor,
+                    subtitle = "Excludes loans & refunds",
+                    modifier = Modifier.weight(1f)
+                )
+                FlowMetricCard(
+                    title = "Balance Change",
+                    amountMinor = statement.netAccountMovementMinor,
+                    subtitle = "End minus start of day",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Detailed Movement Breakdown
+            GlassBox(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, GlassBorderDefault))
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "DETAILED BREAKDOWN",
+                        color = MutedSilver,
+                        style = MaterialTheme.typography.labelMedium,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    BreakdownRow("Money Received", statement.externalMoneyReceivedMinor, isCredit = true)
+                    BreakdownRow("Loans Received", statement.loanProceedsMinor, isCredit = true, isSpecial = true)
+                    BreakdownRow("Refunds & Undone", statement.reversalsMinor, isCredit = true)
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = ObsidianDivider)
+
+                    BreakdownRow("Money Spent", statement.actualExpenditureMinor, isCredit = false)
+                    BreakdownRow("Cash Withdrawn", statement.cashWithdrawalsMinor, isCredit = false, isSpecial = true)
+                    BreakdownRow("Loan Repayments", statement.loanRepaymentsMinor, isCredit = false, isSpecial = true)
+                    BreakdownRow("Mobile Money Fees", statement.feesMinor, isCredit = false)
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = ObsidianDivider)
+
+                    BreakdownRow("Transfers Between Wallets", statement.internalTransfersMinor, isCredit = null)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Plain-language Explanation Card
+            GlassBox(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.25f)))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = ElectricIndigoLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "How Today's Totals Are Calculated",
+                            color = SoftWhite,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "• Cash withdrawals move money from mobile money into Cash in Hand instead of counting as spending.\n" +
+                            "• Loans received are tracked separately so they don't inflate your income.\n" +
+                            "• Transfers between your wallets are excluded from income and spending totals.",
+                        color = MutedSilver,
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Reconciliation & Audit Status Footer
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Generating statement from ledger...", color = Color.White.copy(alpha = 0.6f))
-            }
-            return
-        }
-
-        // Consolidated Opening & Closing Position
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0E0E12)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, ElectricIndigo.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "CONSOLIDATED WALLET POSITION",
-                    color = ElectricIndigo,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("Day Opening", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
-                        Text(
-                            text = Money.format(statement.openingBalanceTotalMinor),
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("Day Closing", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
-                        Text(
-                            text = Money.format(statement.closingBalanceTotalMinor),
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Net Flow Definitions (Master Spec Section 20)
-        Text(
-            text = "NET FLOW MEASURES",
-            color = Color.White.copy(alpha = 0.7f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlowMetricCard(
-                title = "External Cash Flow",
-                amountMinor = statement.netExternalCashFlowMinor,
-                subtitle = "Credits - Debits (External)",
-                modifier = Modifier.weight(1f)
-            )
-            FlowMetricCard(
-                title = "Actual Expenditure",
-                amountMinor = statement.actualExpenditureMinor,
-                subtitle = "Consumption Only",
-                isNegativeBad = true,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlowMetricCard(
-                title = "Earned Income",
-                amountMinor = statement.earnedIncomeMinor,
-                subtitle = "Excl. loans & refunds",
-                modifier = Modifier.weight(1f)
-            )
-            FlowMetricCard(
-                title = "Net Account Movement",
-                amountMinor = statement.netAccountMovementMinor,
-                subtitle = "Closing - Opening",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Detailed Movement Breakdown
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0E0E12)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "TRANSACTION MOVEMENT AUDIT",
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                BreakdownRow("External Money Received", statement.externalMoneyReceivedMinor, isCredit = true)
-                BreakdownRow("Loan Proceeds (Liabilities Incurred)", statement.loanProceedsMinor, isCredit = true, isSpecial = true)
-                BreakdownRow("Refunds & Reversals", statement.reversalsMinor, isCredit = true)
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = 0.08f))
-
-                BreakdownRow("Actual Expenditure (Purchases, Bills)", statement.actualExpenditureMinor, isCredit = false)
-                BreakdownRow("Cash Withdrawals (Physical Cash Asset)", statement.cashWithdrawalsMinor, isCredit = false, isSpecial = true)
-                BreakdownRow("Loan Repayments (Principal Reduced)", statement.loanRepaymentsMinor, isCredit = false, isSpecial = true)
-                BreakdownRow("Transaction Fees & Taxes", statement.feesMinor, isCredit = false)
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = 0.08f))
-
-                BreakdownRow("Internal Transfers (Airtel <-> MTN)", statement.internalTransfersMinor, isCredit = null)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Accounting Integrity Explanatory Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B0E17)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, ElectricIndigo.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+                val statusColor = if (statement.discrepancyCount == 0) RestrainedGreen else RestrainedRed
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Default.Info,
+                        imageVector = if (statement.discrepancyCount == 0) Icons.Default.CheckCircle else Icons.Default.Warning,
                         contentDescription = null,
-                        tint = ElectricIndigo,
+                        tint = statusColor,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Double-Entry Accounting Principles",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        text = if (statement.discrepancyCount == 0) "All Wallet Balances Match" else "${statement.discrepancyCount} Balance Issue(s) Found",
+                        color = statusColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "• Cash withdrawals are not counted as consumption — they represent transfers into your physical Cash in Hand asset.\n" +
-                            "• Loan disbursements are credited as liabilities, never counted as earned income.\n" +
-                            "• Internal transfers between Airtel Money and MTN MoMo are linked and do not inflate income or expense totals.",
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Reconciliation & Audit status
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (statement.discrepancyCount == 0) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = if (statement.discrepancyCount == 0) Color(0xFF4CAF50) else Color(0xFFFF5252),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (statement.discrepancyCount == 0) "Ledger In Balance (0 Discrepancies)" else "${statement.discrepancyCount} Discrepancy Found",
-                    color = if (statement.discrepancyCount == 0) Color(0xFF4CAF50) else Color(0xFFFF5252),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            if (statement.pendingReviewCount > 0) {
-                Text(
-                    text = "${statement.pendingReviewCount} items in Review",
-                    color = Color(0xFFFFA726),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                if (statement.pendingReviewCount > 0) {
+                    Text(
+                        text = "${statement.pendingReviewCount} to Check",
+                        color = RestrainedYellow,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
-}
 }
 
 @Composable
@@ -338,28 +317,28 @@ fun FlowMetricCard(
     isNegativeBad: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF0E0E12)),
-        shape = RoundedCornerShape(14.dp),
+    GlassBox(
+        shape = RoundedCornerShape(16.dp),
+        borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, GlassBorderDefault)),
         modifier = modifier
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(text = title, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
-            Spacer(modifier = Modifier.height(4.dp))
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(text = title, color = MutedSilver, style = MaterialTheme.typography.labelMedium)
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = Money.format(amountMinor),
                 color = when {
-                    isNegativeBad -> Color.White
-                    amountMinor > 0L -> Color(0xFF4CAF50)
-                    amountMinor < 0L -> Color(0xFFFF5252)
-                    else -> Color.White
+                    isNegativeBad -> SoftWhite
+                    amountMinor > 0L -> RestrainedGreen
+                    amountMinor < 0L -> RestrainedRed
+                    else -> SoftWhite
                 },
+                fontFamily = MonoFontFamily,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(text = subtitle, color = Color.White.copy(alpha = 0.4f), fontSize = 10.sp)
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(text = subtitle, color = SubtleGrey, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -374,15 +353,17 @@ fun BreakdownRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            color = if (isSpecial) ElectricIndigo else Color.White.copy(alpha = 0.8f),
-            fontSize = 12.sp
+            color = if (isSpecial) ElectricIndigoLight else MutedSilver,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f)
         )
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = when (isCredit) {
                 true -> "+ ${Money.format(amountMinor)}"
@@ -390,11 +371,12 @@ fun BreakdownRow(
                 null -> "⇌ ${Money.format(amountMinor)}"
             },
             color = when (isCredit) {
-                true -> Color(0xFF4CAF50)
-                false -> Color.White
-                null -> ElectricIndigo
+                true -> RestrainedGreen
+                false -> SoftWhite
+                null -> ElectricIndigoLight
             },
-            fontSize = 13.sp,
+            fontFamily = MonoFontFamily,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
         )
     }

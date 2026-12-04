@@ -4,31 +4,55 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.ui.Alignment
-import com.example.ui.theme.SubtleGrey
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,13 +63,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.Transaction
 import com.example.ui.dialogs.AddManualTransactionDialog
@@ -54,26 +84,38 @@ import com.example.ui.dialogs.SetPinDialog
 import com.example.ui.dialogs.TransactionDetailDialog
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AnalyticsScreen
+import com.example.ui.screens.BackupRestoreScreen
+import com.example.ui.screens.DailyClosingReportScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.PinLockScreen
+import com.example.ui.screens.ReviewCentreScreen
+import com.example.ui.screens.SecurityGateScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.theme.AbsoluteBlack
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.EchoMoneyTheme
 import com.example.ui.theme.ElectricIndigo
+import com.example.ui.theme.ElectricIndigoLight
 import com.example.ui.theme.GlassBorderTop
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SoftWhite
 import com.example.ui.viewmodel.EchoMoneyViewModel
 
-enum class NavigationTab(val label: String, val icon: ImageVector) {
-    DASHBOARD("Dashboard", androidx.compose.material.icons.Icons.Default.Dashboard),
-    TRANSACTIONS("Activity", androidx.compose.material.icons.Icons.AutoMirrored.Filled.ReceiptLong),
-    ANALYTICS("Analytics", androidx.compose.material.icons.Icons.Default.BarChart),
-    ACCOUNTS("Accounts", androidx.compose.material.icons.Icons.Default.AccountBalance),
-    SETTINGS("Settings", androidx.compose.material.icons.Icons.Default.Settings)
+enum class NavigationTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    TRANSACTIONS("Activity", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
+    ANALYTICS("Analytics", Icons.Filled.BarChart, Icons.Outlined.BarChart),
+    ACCOUNTS("Accounts", Icons.Filled.AccountBalance, Icons.Outlined.AccountBalance),
+    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
+
+private const val SMS_PERMISSION_REQUEST_CODE = 1001
 
 class MainActivity : FragmentActivity() {
 
@@ -83,23 +125,69 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        intent?.getStringExtra("target_screen")?.let { viewModel.setNavTarget(it) }
+
         setContent {
             EchoMoneyTheme {
                 MainContent(viewModel = viewModel)
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        val hasReceiveSms = ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+        viewModel.setSmsPermissionGranted(hasReceiveSms)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra("target_screen")?.let { viewModel.setNavTarget(it) }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == SMS_PERMISSION_REQUEST_CODE) {
+            val hasReceiveSms = ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+            viewModel.setSmsPermissionGranted(hasReceiveSms)
+        }
+    }
+}
+
+fun findActivity(context: android.content.Context): FragmentActivity? {
+    var currentContext = context
+    while (currentContext is android.content.ContextWrapper) {
+        if (currentContext is FragmentActivity) return currentContext
+        currentContext = currentContext.baseContext
+    }
+    return null
 }
 
 @Composable
 fun MainContent(viewModel: EchoMoneyViewModel) {
     val context = LocalContext.current
+    val activity = remember(context) { findActivity(context) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentTab by remember { mutableStateOf(NavigationTab.DASHBOARD) }
+    var isBalancesHidden by remember { mutableStateOf(false) }
 
-    // Dialog states
+    // Handle incoming intent for navigation
+    val navTarget by viewModel.navTarget.collectAsStateWithLifecycle()
+    LaunchedEffect(navTarget) {
+        if (navTarget == "transactions") {
+            currentTab = NavigationTab.TRANSACTIONS
+            viewModel.clearNavTarget()
+        }
+    }
+
+    // Dialog & Secondary screen states
     var selectedTransaction by remember { mutableStateOf<Transaction?>(null) }
     var showAddManual by remember { mutableStateOf(false) }
     var reconcileProvider by remember { mutableStateOf<String?>(null) }
@@ -114,6 +202,11 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
     ) { results ->
         val smsGranted = results[Manifest.permission.RECEIVE_SMS] == true
         viewModel.setSmsPermissionGranted(smsGranted)
+        if (smsGranted) {
+            viewModel.showMessage("SMS access enabled! New mobile money messages will be tracked automatically.")
+        } else {
+            viewModel.showMessage("SMS access was not granted. You can enable it anytime in Settings.")
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -122,6 +215,12 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
     }
 
     fun requestPermissions() {
+        val alreadyGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+        if (alreadyGranted) {
+            viewModel.setSmsPermissionGranted(true)
+            viewModel.showMessage("SMS tracking is already active.")
+            return
+        }
         val permissions = mutableListOf(
             Manifest.permission.RECEIVE_SMS,
             Manifest.permission.READ_SMS
@@ -129,7 +228,20 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        permissionLauncher.launch(permissions.toTypedArray())
+        val permsArray = permissions.toTypedArray()
+        try {
+            permissionLauncher.launch(permsArray)
+        } catch (e: Exception) {
+            activity?.let { act ->
+                androidx.core.app.ActivityCompat.requestPermissions(
+                    act,
+                    permsArray,
+                    SMS_PERMISSION_REQUEST_CODE
+                )
+            } ?: run {
+                viewModel.showMessage("Could not open permission prompt. Please allow SMS in phone Settings.")
+            }
+        }
     }
 
     // Snackbar reaction
@@ -141,7 +253,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
     }
 
     // Back button handling
-    BackHandler(enabled = currentTab != NavigationTab.DASHBOARD) {
+    BackHandler(enabled = currentTab != NavigationTab.DASHBOARD && !showReviewCentre && !showDailyStatement && !showBackupVault) {
         currentTab = NavigationTab.DASHBOARD
     }
 
@@ -150,10 +262,11 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
             isBiometricEnabled = uiState.isBiometricConfigured,
             onUnlockAttempt = { pin -> viewModel.unlockApp(pin) },
             onBiometricUnlockRequest = {
-                (context as? androidx.fragment.app.FragmentActivity)?.let { activity ->
+                activity?.let { act ->
                     com.example.security.BiometricHelper.authenticate(
-                        activity = activity,
-                        onSuccess = { viewModel.unlockWithBiometrics() }
+                        activity = act,
+                        onSuccess = { viewModel.unlockWithBiometrics() },
+                        onError = { err -> viewModel.showMessage(err) }
                     )
                 }
             }
@@ -161,134 +274,362 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         return
     }
 
-    if (showReviewCentre) {
-        BackHandler { showReviewCentre = false }
-        com.example.ui.screens.ReviewCentreScreen(
-            uiState = uiState,
-            onResolveReview = { id, approved, cat -> viewModel.resolveReview(id, approved, cat) },
-            onResolveDiscrepancy = { id, notes -> viewModel.resolveDiscrepancy(id, notes) }
-        )
-        return
-    }
-
-    if (showDailyStatement) {
-        BackHandler { showDailyStatement = false }
-        com.example.ui.screens.DailyClosingReportScreen(
-            uiState = uiState,
-            onRefresh = { viewModel.refreshDailyStatement() }
-        )
-        return
-    }
-
-    if (showBackupVault) {
-        com.example.ui.screens.BackupRestoreScreen(
-            state = uiState,
-            onBack = { showBackupVault = false },
-            onCreateBackup = { pwd -> viewModel.createEncryptedBackup(pwd) },
-            onExportBackupToStream = { pwd, stream -> viewModel.exportEncryptedBackup(pwd, stream) },
-            onInspectBackup = { stream, pwd -> viewModel.inspectBackup(stream, pwd) },
-            onRestoreBackup = { stream, pwd, mode -> viewModel.restoreBackup(stream, pwd, mode) },
-            onDeleteBackup = { path -> viewModel.deleteLocalBackup(path) },
-            onUpdateAutoBackupSchedule = { freq -> viewModel.updateAutoBackupSchedule(freq) }
-        )
-        return
-    }
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = AbsoluteBlack,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            NavigationBar(
-                containerColor = ObsidianBlack.copy(alpha = 0.94f),
-                contentColor = SoftWhite,
-                tonalElevation = 8.dp,
-                modifier = Modifier
-                    .border(
-                        androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(GlassBorderTop, Color.Transparent)
-                            )
-                        )
-                    )
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-            ) {
-                NavigationTab.values().forEach { tab ->
-                    val isSelected = currentTab == tab
-                    NavigationBarItem(
-                        selected = isSelected,
-                        onClick = { currentTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                fontSize = 10.sp,
-                                fontWeight = if (isSelected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = ElectricIndigo,
-                            selectedTextColor = ElectricIndigo,
-                            unselectedIconColor = MutedSilver,
-                            unselectedTextColor = MutedSilver,
-                            indicatorColor = ElectricIndigo.copy(alpha = 0.22f)
-                        )
-                    )
-                }
+    val openReconcileWithAuth: (String) -> Unit = { provider ->
+        if (uiState.isBiometricConfigured) {
+            activity?.let { act ->
+                com.example.security.BiometricHelper.authenticate(
+                    activity = act,
+                    title = "Confirm Identity",
+                    subtitle = "Verify it's you before updating your $provider balance",
+                    onSuccess = { reconcileProvider = provider },
+                    onError = { err -> viewModel.showMessage(err) }
+                )
+            } ?: run {
+                viewModel.showMessage("Unable to verify identity right now.")
             }
+        } else {
+            reconcileProvider = provider
         }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            when (currentTab) {
-                NavigationTab.DASHBOARD -> DashboardScreen(
-                    state = uiState,
-                    onPeriodSelect = { viewModel.setPeriod(it) },
-                    onRequestSmsPermission = { requestPermissions() },
-                    onOpenAddManual = { showAddManual = true },
-                    onOpenReconcile = { reconcileProvider = it },
-                    onSelectTransaction = { selectedTransaction = it },
-                    onNavigateToTransactions = { currentTab = NavigationTab.TRANSACTIONS },
-                    onOpenReviewCentre = { showReviewCentre = true },
-                    onOpenDailyStatement = { showDailyStatement = true }
+    }
+
+    val isSecondaryScreenOpen = showReviewCentre || showDailyStatement || showBackupVault
+    val showFab = !isSecondaryScreenOpen &&
+        (currentTab == NavigationTab.DASHBOARD || currentTab == NavigationTab.TRANSACTIONS) &&
+        !(currentTab == NavigationTab.DASHBOARD && uiState.isDashboardGated && !uiState.isSessionAuthenticated)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AbsoluteBlack)
+    ) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = AbsoluteBlack,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                 )
-                NavigationTab.TRANSACTIONS -> TransactionsScreen(
-                    state = uiState,
-                    onSearchChange = { viewModel.setSearchQuery(it) },
-                    onProviderFilter = { viewModel.setProviderFilter(it) },
-                    onTypeFilter = { viewModel.setTypeFilter(it) },
-                    onSortChange = { viewModel.setSortOrder(it) },
-                    onSelectTransaction = { selectedTransaction = it }
-                )
-                NavigationTab.ANALYTICS -> AnalyticsScreen(
-                    state = uiState,
-                    onPeriodSelect = { viewModel.setPeriod(it) },
-                    onSelectTransaction = { selectedTransaction = it }
-                )
-                NavigationTab.ACCOUNTS -> AccountsScreen(
-                    state = uiState,
-                    onOpenReconcile = { reconcileProvider = it }
-                )
-                NavigationTab.SETTINGS -> SettingsScreen(
-                    state = uiState,
-                    onRequestSmsPermission = { requestPermissions() },
-                    onOpenSetPin = { showSetPin = true },
-                    onDisablePin = { viewModel.disablePin() },
-                    onToggleBiometrics = { viewModel.setBiometricEnabled(it) },
-                    onOpenBackupVault = { showBackupVault = true },
-                    onExportCsv = { viewModel.exportCsv() },
-                    onExportJson = { viewModel.exportJson() },
-                    onImportJson = { viewModel.importJson(it) },
-                    onClearAllData = { viewModel.clearAllData() }
-                )
+            },
+            floatingActionButton = {
+                if (showFab) {
+                    FloatingActionButton(
+                        onClick = { showAddManual = true },
+                        containerColor = ElectricIndigo,
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                        modifier = Modifier.testTag("fab_add_transaction")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add Transaction")
+                    }
+                }
+            },
+            bottomBar = {
+                if (!isSecondaryScreenOpen && !useNavRail) {
+                    NavigationBar(
+                        containerColor = ObsidianBlack.copy(alpha = 0.96f),
+                        contentColor = SoftWhite,
+                        tonalElevation = 8.dp,
+                        windowInsets = WindowInsets.navigationBars,
+                        modifier = Modifier.border(
+                            BorderStroke(
+                                1.dp,
+                                Brush.verticalGradient(listOf(GlassBorderTop, Color.Transparent))
+                            )
+                        )
+                    ) {
+                        NavigationTab.entries.forEach { tab ->
+                            val isSelected = currentTab == tab
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = { currentTab = tab },
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                                icon = {
+                                    Icon(
+                                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        fontFamily = DisplayFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = ElectricIndigoLight,
+                                    selectedTextColor = SoftWhite,
+                                    unselectedIconColor = MutedSilver,
+                                    unselectedTextColor = MutedSilver,
+                                    indicatorColor = ElectricIndigo.copy(alpha = 0.22f)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            if (showReviewCentre) {
+                BackHandler { showReviewCentre = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                ) {
+                    ReviewCentreScreen(
+                        uiState = uiState,
+                        onBack = { showReviewCentre = false },
+                        onResolveReview = { id, approved, cat -> viewModel.resolveReview(id, approved, cat) },
+                        onResolveDiscrepancy = { id, notes -> viewModel.resolveDiscrepancy(id, notes) }
+                    )
+                }
+            } else if (showDailyStatement) {
+                BackHandler { showDailyStatement = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                ) {
+                    DailyClosingReportScreen(
+                        uiState = uiState,
+                        onBack = { showDailyStatement = false },
+                        onRefresh = { viewModel.refreshDailyStatement() }
+                    )
+                }
+            } else if (showBackupVault) {
+                BackHandler { showBackupVault = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                ) {
+                    BackupRestoreScreen(
+                        state = uiState,
+                        onBack = { showBackupVault = false },
+                        onCreateBackup = { pwd -> viewModel.createEncryptedBackup(pwd) },
+                        onExportBackupToStream = { pwd, stream -> viewModel.exportEncryptedBackup(pwd, stream) },
+                        onInspectBackup = { stream, pwd -> viewModel.inspectBackup(stream, pwd) },
+                        onRestoreBackup = { stream, pwd, mode -> viewModel.restoreBackup(stream, pwd, mode) },
+                        onDeleteBackup = { path -> viewModel.deleteLocalBackup(path) },
+                        onDeleteAllLocalBackups = { viewModel.deleteAllLocalBackups() },
+                        onUpdateAutoBackupSchedule = { freq -> viewModel.updateAutoBackupSchedule(freq) }
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useNavRail) {
+                        NavigationRail(
+                            containerColor = ObsidianBlack,
+                            contentColor = SoftWhite,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+                                .border(
+                                    BorderStroke(
+                                        1.dp,
+                                        Brush.horizontalGradient(listOf(Color.Transparent, GlassBorderTop))
+                                    )
+                                )
+                        ) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            NavigationTab.entries.forEach { tab ->
+                                val isSelected = currentTab == tab
+                                NavigationRailItem(
+                                    selected = isSelected,
+                                    onClick = { currentTab = tab },
+                                    modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}"),
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            fontFamily = DisplayFontFamily,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = ElectricIndigoLight,
+                                        selectedTextColor = SoftWhite,
+                                        unselectedIconColor = MutedSilver,
+                                        unselectedTextColor = MutedSilver,
+                                        indicatorColor = ElectricIndigo.copy(alpha = 0.22f)
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.statusBars),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 860.dp)
+                        ) {
+                            Crossfade(
+                                targetState = currentTab,
+                                animationSpec = tween(180),
+                                label = "main_tab_crossfade"
+                            ) { tab ->
+                                when (tab) {
+                                    NavigationTab.DASHBOARD -> {
+                                        if (uiState.isDashboardGated && !uiState.isSessionAuthenticated) {
+                                            SecurityGateScreen(
+                                                title = "Balances Locked",
+                                                onAuthenticate = {
+                                                    activity?.let { act ->
+                                                        com.example.security.BiometricHelper.authenticate(
+                                                            activity = act,
+                                                            title = "Show Balances",
+                                                            subtitle = "Verify your identity to view balances",
+                                                            onSuccess = { viewModel.authenticateSession() },
+                                                            onError = { err -> viewModel.showMessage(err) }
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        } else {
+                                            DashboardScreen(
+                                                state = uiState,
+                                                isBalancesHidden = isBalancesHidden,
+                                                onToggleBalancesHidden = {
+                                                    isBalancesHidden = !isBalancesHidden
+                                                    viewModel.showMessage(
+                                                        if (isBalancesHidden) "Balances hidden for privacy" else "Balances shown"
+                                                    )
+                                                },
+                                                onPeriodSelect = { viewModel.setPeriod(it) },
+                                                onRequestSmsPermission = { requestPermissions() },
+                                                onOpenAddManual = { showAddManual = true },
+                                                onOpenReconcile = openReconcileWithAuth,
+                                                onNavigateToAccounts = { currentTab = NavigationTab.ACCOUNTS },
+                                                onSelectTransaction = { selectedTransaction = it },
+                                                onNavigateToTransactions = { currentTab = NavigationTab.TRANSACTIONS },
+                                                onOpenReviewCentre = { showReviewCentre = true },
+                                                onOpenDailyStatement = { showDailyStatement = true }
+                                            )
+                                        }
+                                    }
+                                    NavigationTab.TRANSACTIONS -> TransactionsScreen(
+                                        state = uiState,
+                                        isBalancesHidden = isBalancesHidden,
+                                        onSearchChange = { viewModel.setSearchQuery(it) },
+                                        onProviderFilter = { viewModel.setProviderFilter(it) },
+                                        onTypeFilter = { viewModel.setTypeFilter(it) },
+                                        onSortChange = { viewModel.setSortOrder(it) },
+                                        onSelectTransaction = { selectedTransaction = it }
+                                    )
+                                    NavigationTab.ANALYTICS -> {
+                                        if (uiState.isDashboardGated && !uiState.isSessionAuthenticated) {
+                                            SecurityGateScreen(
+                                                title = "Charts Locked",
+                                                onAuthenticate = {
+                                                    activity?.let { act ->
+                                                        com.example.security.BiometricHelper.authenticate(
+                                                            activity = act,
+                                                            title = "Show Spending Charts",
+                                                            subtitle = "Verify your identity to view spending trends",
+                                                            onSuccess = { viewModel.authenticateSession() },
+                                                            onError = { err -> viewModel.showMessage(err) }
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        } else {
+                                            AnalyticsScreen(
+                                                state = uiState,
+                                                onPeriodSelect = { viewModel.setPeriod(it) }
+                                            )
+                                        }
+                                    }
+                                    NavigationTab.ACCOUNTS -> AccountsScreen(
+                                        state = uiState,
+                                        isBalancesHidden = isBalancesHidden,
+                                        onOpenReconcile = openReconcileWithAuth
+                                    )
+                                    NavigationTab.SETTINGS -> SettingsScreen(
+                                        state = uiState,
+                                        onRequestSmsPermission = { requestPermissions() },
+                                        onOpenSetPin = { showSetPin = true },
+                                        onDisablePin = { viewModel.disablePin() },
+                                        onToggleBiometrics = { enabled ->
+                                            if (enabled) {
+                                                activity?.let { act ->
+                                                    com.example.security.BiometricHelper.authenticate(
+                                                        activity = act,
+                                                        title = "Turn On Fingerprint / Face Unlock",
+                                                        subtitle = "Confirm your identity to enable unlock",
+                                                        onSuccess = { viewModel.setBiometricEnabled(true) },
+                                                        onError = { err -> viewModel.showMessage(err) }
+                                                    )
+                                                }
+                                            } else {
+                                                viewModel.setBiometricEnabled(false)
+                                            }
+                                        },
+                                        onOpenBackupVault = {
+                                            if (uiState.isBiometricConfigured) {
+                                                activity?.let { act ->
+                                                    com.example.security.BiometricHelper.authenticate(
+                                                        activity = act,
+                                                        title = "Open Backups",
+                                                        subtitle = "Verify your identity to access your backups",
+                                                        onSuccess = { showBackupVault = true },
+                                                        onError = { err -> viewModel.showMessage(err) }
+                                                    )
+                                                }
+                                            } else {
+                                                showBackupVault = true
+                                            }
+                                        },
+                                        onExportCsv = { viewModel.exportCsv() },
+                                        onExportJson = { viewModel.exportJson() },
+                                        onImportJson = { viewModel.importJson(it) },
+                                        onToggleDashboardGated = { viewModel.setDashboardGated(it) },
+                                        onClearAllData = {
+                                            if (uiState.isBiometricConfigured) {
+                                                activity?.let { act ->
+                                                    com.example.security.BiometricHelper.authenticate(
+                                                        activity = act,
+                                                        title = "Confirm Delete All Data",
+                                                        subtitle = "Verify your identity to erase all records",
+                                                        onSuccess = { viewModel.clearAllData() },
+                                                        onError = { err -> viewModel.showMessage(err) }
+                                                    )
+                                                }
+                                            } else {
+                                                viewModel.clearAllData()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -312,7 +653,6 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         }
 
         reconcileProvider?.let { prov ->
-            val acc = uiState.accounts.find { it.provider == prov }
             val reported = when (prov) {
                 "AIRTEL" -> uiState.metrics.airtelReportedBalance
                 "MTN" -> uiState.metrics.mtnReportedBalance
@@ -332,7 +672,6 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                 onReconcile = { bal -> viewModel.reconcileAccount(prov, bal) }
             )
         }
-
 
         if (showSetPin) {
             SetPinDialog(

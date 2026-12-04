@@ -1,26 +1,26 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,42 +30,53 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
+import com.example.data.model.Money
 import com.example.data.model.Transaction
 import com.example.ui.components.AtmosphericGlassBackground
+import com.example.ui.components.EmptyStateGlassCard
 import com.example.ui.components.FilterChipItem
 import com.example.ui.components.GlassBox
 import com.example.ui.components.MetricTile
-import com.example.ui.components.ProviderBadge
-import com.example.ui.components.SpendingPatternsDashboardView
+import com.example.ui.components.TransactionRowCard
 import com.example.ui.theme.AirtelRed
 import com.example.ui.theme.CashTeal
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
 import com.example.ui.theme.GlassBorderDefault
 import com.example.ui.theme.GlassBorderTop
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MtnYellow
 import com.example.ui.theme.MutedSilver
-import com.example.ui.theme.ObsidianCardGradient
+import com.example.ui.theme.ObsidianGlassChip
+import com.example.ui.theme.ObsidianHeroGradient
+import com.example.ui.theme.ObsidianTrack
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
 import com.example.ui.theme.RestrainedYellow
@@ -76,274 +87,372 @@ import com.example.ui.viewmodel.UiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun DashboardScreen(
     state: UiState,
+    isBalancesHidden: Boolean,
+    onToggleBalancesHidden: () -> Unit,
     onPeriodSelect: (FilterPeriod) -> Unit,
     onRequestSmsPermission: () -> Unit,
     onOpenAddManual: () -> Unit,
     onOpenReconcile: (String) -> Unit,
+    onNavigateToAccounts: () -> Unit,
     onSelectTransaction: (Transaction) -> Unit,
     onNavigateToTransactions: () -> Unit,
     onOpenReviewCentre: () -> Unit = {},
     onOpenDailyStatement: () -> Unit = {}
 ) {
     val sdf = SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH)
+    val reviewCount = state.reviewItems.size + state.discrepancies.size
 
     AtmosphericGlassBackground {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("dashboard_screen"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // App Header — ECHO MONEY
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f, fill = false),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0x3314141E))
-                                    .border(1.dp, GlassBorderTop, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.echo_money_icon_1793380992762),
-                                    contentDescription = "Echo Money Emblem",
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "ECHO",
-                                        color = SoftWhite,
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 1.5.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "MONEY",
-                                        color = ElectricIndigo,
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 1.5.sp
-                                    )
-                                }
-                                Text(
-                                    text = "Black Obsidian Mobile Money Tracker",
-                                    color = MutedSilver,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        // Frosted Glass SMS Listener Status Badge
-                        val statusBorder = if (state.isSmsPermissionGranted) RestrainedGreen.copy(alpha = 0.5f) else RestrainedRed.copy(alpha = 0.5f)
-                        val statusBg = if (state.isSmsPermissionGranted) Color(0x2010B981) else Color(0x20EF4444)
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(statusBg)
-                            .border(1.dp, statusBorder, RoundedCornerShape(20.dp))
-                            .clickable(onClick = onRequestSmsPermission)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+            // Top Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (state.isSmsPermissionGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (state.isSmsPermissionGranted) RestrainedGreen else RestrainedRed,
-                                modifier = Modifier.size(13.dp)
+                            Text(
+                                text = "ECHO",
+                                color = SoftWhite,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.2.sp
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (state.isSmsPermissionGranted) "SMS Live" else "Enable SMS",
-                                color = if (state.isSmsPermissionGranted) RestrainedGreen else RestrainedRed,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                text = "MONEY",
+                                color = ElectricIndigoLight,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.2.sp
                             )
+                        }
+                        Text(
+                            text = "Track Airtel Money, MTN MoMo & Cash",
+                            color = MutedSilver,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = onToggleBalancesHidden,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .testTag("toggle_privacy_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isBalancesHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (isBalancesHidden) "Show balances" else "Hide balances",
+                                tint = MutedSilver,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        val statusColor = if (state.isSmsPermissionGranted) RestrainedGreen else RestrainedRed
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(statusColor.copy(alpha = 0.14f))
+                                .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                                .clickable(onClick = onRequestSmsPermission)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("sms_status_pill"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (state.isSmsPermissionGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                    contentDescription = if (state.isSmsPermissionGranted) "SMS active" else "Allow SMS",
+                                    tint = statusColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (state.isSmsPermissionGranted) "SMS Active" else "Allow SMS",
+                                    color = statusColor,
+                                    fontFamily = DisplayFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Black Obsidian Glass Combined Liquidity Hero Card
+            // Combined Liquidity Hero Card
             item {
                 GlassBox(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     borderBrush = Brush.verticalGradient(
-                        listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.35f), GlassBorderDefault)
+                        listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.45f), GlassBorderDefault)
                     ),
-                    backgroundBrush = Brush.verticalGradient(
-                        listOf(Color(0xD914141C), Color(0xCC0C0C12))
-                    )
+                    backgroundBrush = ObsidianHeroGradient
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        // Translucent Echo Money insignia watermark embedded in the hero card
-                        Image(
-                            painter = painterResource(id = R.drawable.echo_money_icon_1793380992762),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(130.dp)
-                                .offset(x = 18.dp, y = (-12).dp)
-                                .alpha(0.16f),
-                            contentScale = ContentScale.Crop
-                        )
-
-                        Column(modifier = Modifier.padding(20.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(ElectricIndigo)
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(ElectricIndigo.copy(alpha = 0.18f), Color.Transparent),
+                                    center = Offset(size.width * 0.92f, size.height * 0.12f),
+                                    radius = size.width * 0.55f
                                 )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                Text(
-                                    text = "COMBINED LIQUIDITY",
-                                    color = MutedSilver,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0x247775FF))
-                                    .border(1.dp, ElectricIndigo.copy(alpha = 0.40f), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "ZMW",
-                                    color = ElectricIndigoLight,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(ElectricIndigoLight)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "TOTAL BALANCE",
+                                        color = MutedSilver,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        letterSpacing = 1.sp
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ElectricIndigo.copy(alpha = 0.18f))
+                                        .border(1.dp, ElectricIndigo.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "ZMW",
+                                        color = ElectricIndigoLight,
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
 
-                        Text(
-                            text = "ZMW ${"%,.2f".format(state.metrics.combinedBalance)}",
-                            color = SoftWhite,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.5).sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = if (isBalancesHidden) "ZMW •••••••" else "ZMW ${"%,.2f".format(state.metrics.combinedBalance)}",
+                                color = SoftWhite,
+                                fontFamily = MonoFontFamily,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.5).sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
 
-                        // Provider Mini-Glass Cards
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ProviderGlassMiniCard(
-                                provider = "Airtel",
-                                amount = state.metrics.airtelReportedBalance,
-                                color = AirtelRed,
-                                modifier = Modifier.weight(1f)
-                            )
-                            ProviderGlassMiniCard(
-                                provider = "MTN",
-                                amount = state.metrics.mtnReportedBalance,
-                                color = MtnYellow,
-                                modifier = Modifier.weight(1f)
-                            )
-                            ProviderGlassMiniCard(
-                                provider = "Cash",
-                                amount = state.metrics.cashCalculatedBalance,
-                                color = CashTeal,
-                                modifier = Modifier.weight(1f)
-                            )
+                            // Proportional Liquidity Share Bar
+                            val aBal = state.metrics.airtelCalculatedBalance.coerceAtLeast(0.0)
+                            val mBal = state.metrics.mtnCalculatedBalance.coerceAtLeast(0.0)
+                            val cBal = state.metrics.cashCalculatedBalance.coerceAtLeast(0.0)
+                            val totalPositive = (aBal + mBal + cBal)
+
+                            if (totalPositive > 0.0) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(ObsidianTrack),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    if (aBal > 0) Box(
+                                        modifier = Modifier
+                                            .weight((aBal / totalPositive).toFloat())
+                                            .fillMaxSize()
+                                            .background(AirtelRed)
+                                    )
+                                    if (mBal > 0) Box(
+                                        modifier = Modifier
+                                            .weight((mBal / totalPositive).toFloat())
+                                            .fillMaxSize()
+                                            .background(MtnYellow)
+                                    )
+                                    if (cBal > 0) Box(
+                                        modifier = Modifier
+                                            .weight((cBal / totalPositive).toFloat())
+                                            .fillMaxSize()
+                                            .background(CashTeal)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Interactive Carrier Balance Pills
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ProviderGlassMiniCard(
+                                    provider = "Airtel",
+                                    amount = state.metrics.airtelCalculatedBalance,
+                                    color = AirtelRed,
+                                    hideAmount = isBalancesHidden,
+                                    onClick = { onOpenReconcile("AIRTEL") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ProviderGlassMiniCard(
+                                    provider = "MTN",
+                                    amount = state.metrics.mtnCalculatedBalance,
+                                    color = MtnYellow,
+                                    hideAmount = isBalancesHidden,
+                                    onClick = { onOpenReconcile("MTN") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ProviderGlassMiniCard(
+                                    provider = "Cash",
+                                    amount = state.metrics.cashCalculatedBalance,
+                                    color = CashTeal,
+                                    hideAmount = isBalancesHidden,
+                                    onClick = { onOpenReconcile("CASH") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-            // Review Centre Alert Banner
-            val reviewCount = state.reviewItems.size + state.discrepancies.size
-            if (reviewCount > 0) {
+            // Compact 4-Action Quick Strip
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickActionTile(
+                        icon = Icons.Default.Add,
+                        label = "Add Entry",
+                        accent = RestrainedGreen,
+                        onClick = onOpenAddManual,
+                        modifier = Modifier.weight(1f).testTag("quick_add_entry")
+                    )
+                    QuickActionTile(
+                        icon = Icons.Default.Assessment,
+                        label = "Today",
+                        accent = ElectricIndigoLight,
+                        onClick = onOpenDailyStatement,
+                        modifier = Modifier.weight(1f).testTag("quick_daily_report")
+                    )
+                    QuickActionTile(
+                        icon = Icons.Default.AccountBalance,
+                        label = "Wallets",
+                        accent = CashTeal,
+                        onClick = onNavigateToAccounts,
+                        modifier = Modifier.weight(1f).testTag("quick_reconcile")
+                    )
+                    QuickActionTile(
+                        icon = Icons.Default.RateReview,
+                        label = "To Check",
+                        accent = if (reviewCount > 0) RestrainedYellow else MutedSilver,
+                        badgeCount = reviewCount,
+                        onClick = onOpenReviewCentre,
+                        modifier = Modifier.weight(1f).testTag("quick_review")
+                    )
+                }
+            }
+
+            // Actionable Review / Discrepancy Alert Strip (only shown when needed)
+            if (reviewCount > 0 || state.metrics.hasReconciliationDiscrepancy) {
                 item {
+                    val isDiscrepancyOnly = reviewCount == 0 && state.metrics.hasReconciliationDiscrepancy
+                    val alertColor = if (reviewCount > 0) RestrainedYellow else RestrainedRed
                     GlassBox(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenReviewCentre),
-                        shape = RoundedCornerShape(14.dp),
-                        borderBrush = Brush.horizontalGradient(listOf(Color(0xFFFFA726), ElectricIndigo.copy(alpha = 0.6f))),
-                        backgroundBrush = Brush.verticalGradient(listOf(Color(0xE62A1F10), Color(0xCC1E150A)))
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        borderBrush = Brush.horizontalGradient(listOf(alertColor.copy(alpha = 0.7f), GlassBorderDefault)),
+                        backgroundBrush = Brush.horizontalGradient(listOf(alertColor.copy(alpha = 0.14f), Color(0xCC12131C))),
+                        onClick = {
+                            if (!isDiscrepancyOnly) {
+                                onOpenReviewCentre()
+                            } else {
+                                onOpenReconcile(if (abs(state.metrics.airtelReconciliationDiff) > 0.01) "AIRTEL" else "MTN")
+                            }
+                        }
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = "Review Needed",
-                                tint = Color(0xFFFFA726),
-                                modifier = Modifier.size(24.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(alertColor.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = "Attention needed",
+                                    tint = alertColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "$reviewCount Items in Review Centre",
+                                    text = if (!isDiscrepancyOnly) {
+                                        "$reviewCount item${if (reviewCount == 1) "" else "s"} need your attention"
+                                    } else {
+                                        "Balance Doesn't Match SMS"
+                                    },
                                     color = SoftWhite,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
+                                    style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = "Audit unclassified activity, probable duplicates & discrepancies",
+                                    text = if (!isDiscrepancyOnly) {
+                                        "Tap to check unclear SMS or balance differences"
+                                    } else {
+                                        "Your SMS balance differs from records • Tap to update"
+                                    },
                                     color = MutedSilver,
-                                    fontSize = 11.sp
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = null,
-                                tint = Color(0xFFFFA726),
+                                tint = alertColor,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -351,201 +460,78 @@ fun DashboardScreen(
                 }
             }
 
-            // Daily Statement Card
+            // Daily Statement Snapshot Pill
             item {
+                val stmt = state.dailyStatement
+                val netFlowStr = if (isBalancesHidden) {
+                    "ZMW ••••"
+                } else if (stmt != null) {
+                    Money.format(stmt.netExternalCashFlowMinor)
+                } else {
+                    "ZMW 0.00"
+                }
+
                 GlassBox(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenDailyStatement),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    backgroundBrush = Brush.verticalGradient(listOf(Color(0xCC131320), Color(0xB30C0C14))),
-                    borderBrush = Brush.horizontalGradient(listOf(ElectricIndigo.copy(alpha = 0.5f), GlassBorderTop))
+                    borderBrush = Brush.horizontalGradient(listOf(ElectricIndigo.copy(alpha = 0.45f), GlassBorderDefault)),
+                    onClick = onOpenDailyStatement
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .clip(CircleShape)
-                                .background(ElectricIndigo.copy(alpha = 0.2f)),
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ElectricIndigo.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Assessment,
-                                contentDescription = "Daily Statement",
-                                tint = ElectricIndigo,
-                                modifier = Modifier.size(20.dp)
+                                contentDescription = "Today's Summary",
+                                tint = ElectricIndigoLight,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Daily Closing Statement",
+                                text = "Today's Summary",
                                 color = SoftWhite,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.titleSmall
                             )
-                            val stmt = state.dailyStatement
-                            val netFlowStr = if (stmt != null) com.example.data.model.Money.format(stmt.netExternalCashFlowMinor) else "ZMW 0.00"
                             Text(
-                                text = "Net External Cash Flow: $netFlowStr • Tap for full audit",
+                                text = "Net cash flow today: $netFlowStr • Tap for full view",
                                 color = MutedSilver,
-                                fontSize = 11.sp
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = null,
-                            tint = ElectricIndigo,
+                            tint = ElectricIndigoLight,
                             modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            // Reconciliation Warning Banner (Shown only when provider reported balance differs from calculated ledger balance)
-            if (state.metrics.hasReconciliationDiscrepancy) {
-                item {
-                    GlassBox(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onOpenReconcile(if (kotlin.math.abs(state.metrics.airtelReconciliationDiff) > 0.01) "AIRTEL" else "MTN")
-                            },
-                        shape = RoundedCornerShape(14.dp),
-                        borderBrush = Brush.horizontalGradient(listOf(RestrainedYellow, RestrainedRed.copy(alpha = 0.6f))),
-                        backgroundBrush = Brush.verticalGradient(listOf(Color(0xE62A1F10), Color(0xCC1E150A)))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = "Reconciliation Discrepancy",
-                                tint = RestrainedYellow,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Balance Discrepancy Detected",
-                                    color = SoftWhite,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                val diffText = buildString {
-                                    if (kotlin.math.abs(state.metrics.airtelReconciliationDiff) > 0.01) {
-                                        append("Airtel diff: ZMW ${"%.2f".format(state.metrics.airtelReconciliationDiff)} ")
-                                    }
-                                    if (kotlin.math.abs(state.metrics.mtnReconciliationDiff) > 0.01) {
-                                        append("MTN diff: ZMW ${"%.2f".format(state.metrics.mtnReconciliationDiff)}")
-                                    }
-                                }
-                                Text(
-                                    text = "$diffText • Tap to reconcile opening balance",
-                                    color = MutedSilver,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = RestrainedYellow,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Quick Actions Bar (Dark Obsidian Glass Buttons)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    GlassBox(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(onClick = onOpenAddManual),
-                        shape = RoundedCornerShape(12.dp),
-                        backgroundBrush = Brush.linearGradient(listOf(Color(0x99181824), Color(0x7311111A)))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp, horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = RestrainedGreen, modifier = Modifier.size(17.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Add Transaction",
-                                color = SoftWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    GlassBox(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onOpenReconcile("AIRTEL") },
-                        shape = RoundedCornerShape(12.dp),
-                        backgroundBrush = Brush.linearGradient(listOf(Color(0x99181824), Color(0x7311111A)))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp, horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.AccountBalance, contentDescription = null, tint = ElectricIndigoLight, modifier = Modifier.size(17.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Reconcile",
-                                color = SoftWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Interactive 30-Day Spending Patterns Dashboard View (D3 / Recharts inspired)
-            item {
-                SpendingPatternsDashboardView(
-                    transactions = state.transactions,
-                    onSelectTransaction = onSelectTransaction
-                )
-            }
-
             // Period Selector
             item {
                 Column {
                     Text(
-                        text = "PERIOD SUMMARY",
+                        text = "PERIOD OVERVIEW",
                         color = MutedSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.8.sp
+                        style = MaterialTheme.typography.labelMedium,
+                        letterSpacing = 1.sp
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -569,7 +555,7 @@ fun DashboardScreen(
                 }
             }
 
-            // Financial Metrics Grid with Black Obsidian Glass Tiles
+            // Streamlined 2x2 Primary Metrics + Compact Secondary Strip
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -577,17 +563,19 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MetricTile(
-                            title = "Total Income",
+                            title = "Money In",
                             amount = state.metrics.periodIncome,
                             isPositive = true,
-                            subtitle = "Received money",
+                            subtitle = "Payments received",
+                            hideAmount = isBalancesHidden,
                             modifier = Modifier.weight(1f)
                         )
                         MetricTile(
-                            title = "Total Outflow",
+                            title = "Money Out",
                             amount = state.metrics.periodExpenses,
                             isPositive = false,
-                            subtitle = "Payments & expenses",
+                            subtitle = "Purchases & bills",
+                            hideAmount = isBalancesHidden,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -599,35 +587,65 @@ fun DashboardScreen(
                             title = "Net Cash Flow",
                             amount = state.metrics.periodNetCashFlow,
                             isPositive = state.metrics.periodNetCashFlow >= 0,
-                            subtitle = "Income minus expenses",
+                            subtitle = "Money in minus out",
+                            hideAmount = isBalancesHidden,
                             modifier = Modifier.weight(1f)
                         )
                         MetricTile(
-                            title = "Internal Transfers",
-                            amount = state.metrics.periodInternalTransfers,
+                            title = "Cash Withdrawn",
+                            amount = state.metrics.periodWithdrawals,
                             isPositive = null,
-                            subtitle = "Airtel ⇄ MTN non-spending",
+                            subtitle = "Moved to cash wallet",
+                            hideAmount = isBalancesHidden,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(
+
+                    // Secondary compact strip: Wallet Transfers & Fees
+                    GlassBox(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        borderBrush = Brush.verticalGradient(listOf(GlassBorderDefault, Color(0x0AFFFFFF)))
                     ) {
-                        MetricTile(
-                            title = "Cash Withdrawals",
-                            amount = state.metrics.periodWithdrawals,
-                            isPositive = null,
-                            subtitle = "Converted to cash",
-                            modifier = Modifier.weight(1f)
-                        )
-                        MetricTile(
-                            title = "Transaction Charges",
-                            amount = state.metrics.periodFees,
-                            isPositive = false,
-                            subtitle = "Carrier fees paid",
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Between Wallets", color = SubtleGrey, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = if (isBalancesHidden) "ZMW ••••" else "ZMW ${"%,.2f".format(state.metrics.periodInternalTransfers)}",
+                                    color = ElectricIndigoLight,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(24.dp)
+                                    .background(GlassBorderDefault)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 14.dp),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text("Fees Paid", color = SubtleGrey, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = if (isBalancesHidden) "ZMW ••••" else "ZMW ${"%,.2f".format(state.metrics.periodFees)}",
+                                    color = RestrainedRed,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -640,25 +658,29 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "RECENT TRANSACTIONS",
+                        text = "RECENT ACTIVITY",
                         color = MutedSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.8.sp
+                        style = MaterialTheme.typography.labelMedium,
+                        letterSpacing = 1.sp
                     )
                     Row(
-                        modifier = Modifier.clickable(onClick = onNavigateToTransactions),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onNavigateToTransactions)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "View All (${state.transactions.size})",
                             color = ElectricIndigoLight,
+                            fontFamily = DisplayFontFamily,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = null,
                             tint = ElectricIndigoLight,
                             modifier = Modifier.size(14.dp)
@@ -670,54 +692,36 @@ fun DashboardScreen(
             // Recent Transactions List
             if (state.transactions.isEmpty()) {
                 item {
-                    GlassBox(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                Icons.Default.Sms,
-                                contentDescription = null,
-                                tint = ElectricIndigo.copy(alpha = 0.7f),
-                                modifier = Modifier.size(38.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("No Transactions Recorded Yet", color = SoftWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "Incoming Airtel & MTN MoMo SMS transaction notifications will automatically be captured and organized here in real time.",
-                                color = MutedSilver,
-                                fontSize = 11.sp,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
+                    EmptyStateGlassCard(
+                        icon = Icons.Default.Sms,
+                        title = "No Transactions Recorded Yet",
+                        description = "Incoming Airtel Money & MTN MoMo SMS messages are automatically saved here.",
+                        action = {
                             Button(
                                 onClick = onOpenAddManual,
                                 colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Add Transaction", fontWeight = FontWeight.Bold)
                             }
                         }
-                    }
+                    )
                 }
             } else {
-                items(state.transactions.take(6)) { txn ->
-                    DashboardTransactionItem(
+                items(state.transactions.take(6), key = { it.id }) { txn ->
+                    TransactionRowCard(
                         transaction = txn,
                         dateFormatted = sdf.format(Date(txn.transactionDate)),
-                        onClick = { onSelectTransaction(txn) }
+                        onClick = { onSelectTransaction(txn) },
+                        hideAmount = isBalancesHidden
                     )
                 }
             }
         }
     }
-}
 }
 
 @Composable
@@ -725,152 +729,117 @@ private fun ProviderGlassMiniCard(
     provider: String,
     amount: Double,
     color: Color,
+    hideAmount: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Column(
         modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x66181822))
-            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-            .padding(8.dp)
+            .background(ObsidianGlassChip)
+            .border(BorderStroke(1.dp, color.copy(alpha = 0.35f)), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
-        Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = provider,
                 color = color,
+                fontFamily = DisplayFontFamily,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "K ${"%,.2f".format(amount)}",
-                color = SoftWhite,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (hideAmount) "K ••••" else "K ${"%,.2f".format(amount)}",
+            color = SoftWhite,
+            fontFamily = MonoFontFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
-fun DashboardTransactionItem(
-    transaction: Transaction,
-    dateFormatted: String,
-    onClick: () -> Unit
+private fun QuickActionTile(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeCount: Int = 0
 ) {
-    val isFailed = transaction.status == "FAILED"
-    val isIncome = transaction.direction == "CREDIT" && !transaction.isInternalTransfer
-    val isWithdrawal = transaction.transactionType == "CASH_WITHDRAWAL"
-    val isLoan = transaction.transactionType == "LOAN_DISBURSEMENT"
-    val amountColor = when {
-        isFailed -> MutedSilver
-        transaction.isInternalTransfer -> ElectricIndigoLight
-        isWithdrawal -> CashTeal
-        isIncome -> RestrainedGreen
-        else -> RestrainedRed
-    }
-    val prefix = when {
-        isFailed -> "✕ "
-        transaction.isInternalTransfer -> "⇄ "
-        isWithdrawal -> "⇊ "
-        isIncome -> "+ "
-        else -> "- "
-    }
-
-    val counterparty = transaction.recipient?.trim()?.takeIf { it.isNotEmpty() && it != "." }
-        ?: transaction.sender?.trim()?.takeIf { it.isNotEmpty() && it != "." }
-        ?: transaction.merchantOrAgent?.trim()?.takeIf { it.isNotEmpty() && it != "." }
-        ?: transaction.description?.trim()?.takeIf { it.isNotEmpty() && it != "." }
-        ?: transaction.categoryName.trim().takeIf { it.isNotEmpty() && it != "." }
-        ?: when (transaction.transactionType) {
-            "CASH_WITHDRAWAL" -> "Cash Withdrawal"
-            "LOAN_DISBURSEMENT" -> "Loan Advance"
-            "LOAN_REPAYMENT" -> "Loan Repayment"
-            "MERCHANT_PAYMENT" -> "Merchant Payment"
-            "INTERNAL_TRANSFER" -> "Internal Transfer"
-            "INCOMING_TRANSFER" -> "Received Transfer"
-            "OUTGOING_TRANSFER" -> "Sent Transfer"
-            "FEE" -> "Transaction Charge"
-            "REVERSAL" -> "Reversal"
-            "BALANCE_UPDATE" -> "Balance Check"
-            else -> if (transaction.direction == "CREDIT") "Received Money" else "Mobile Payment"
-        }
-
     GlassBox(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = modifier.defaultMinSize(minHeight = 64.dp),
         shape = RoundedCornerShape(14.dp),
-        borderBrush = Brush.verticalGradient(listOf(GlassBorderDefault, Color(0x08FFFFFF)))
+        borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, GlassBorderDefault)),
+        onClick = onClick
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Row(
-                modifier = Modifier.weight(1f, fill = false),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ProviderBadge(provider = transaction.provider)
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = counterparty,
-                        color = if (isFailed) MutedSilver else SoftWhite,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${transaction.categoryName} • $dateFormatted",
-                        color = SubtleGrey,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "$prefix ZMW ${"%,.2f".format(transaction.amount)}",
-                    color = amountColor,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                when {
-                    isFailed -> {
-                        Text("FAILED", color = RestrainedRed, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    transaction.isInternalTransfer -> {
-                        Text("Internal Transfer", color = ElectricIndigoLight, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    isWithdrawal -> {
-                        Text("Cash Out", color = CashTeal, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    isLoan -> {
-                        Text("Loan Advance", color = RestrainedYellow, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    transaction.transactionReference != null -> {
-                        Text(transaction.transactionReference.take(12), color = SubtleGrey, fontSize = 9.sp, maxLines = 1)
+                if (badgeCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(RestrainedYellow),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (badgeCount > 9) "9+" else "$badgeCount",
+                            color = Color.Black,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = label,
+                color = SoftWhite,
+                fontFamily = DisplayFontFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

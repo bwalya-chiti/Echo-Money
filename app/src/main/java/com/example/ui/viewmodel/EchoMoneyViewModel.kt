@@ -7,6 +7,7 @@ import com.example.EchoMoneyApplication
 import com.example.data.accounting.DailyFinancialStatement
 import com.example.data.accounting.ReportingEngine
 import com.example.data.model.Account
+import com.example.data.model.Money
 import com.example.data.model.ReconciliationDiscrepancy
 import com.example.data.model.SmsLog
 import com.example.data.model.Transaction
@@ -68,6 +69,8 @@ data class UiState(
     val isPinLocked: Boolean = false,
     val isPinConfigured: Boolean = false,
     val isBiometricConfigured: Boolean = false,
+    val isDashboardGated: Boolean = false,
+    val isSessionAuthenticated: Boolean = false,
     val localBackups: List<com.example.backup.LocalBackupFile> = emptyList(),
     val autoBackupSchedule: String = "DAILY",
     val lastAutoBackupTimestamp: Long? = null,
@@ -95,6 +98,17 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     private val _backupProgressMessage = MutableStateFlow<String?>(null)
     private val _dailyStatement = MutableStateFlow<DailyFinancialStatement?>(null)
     private val _systemDiagnostics = MutableStateFlow<com.example.data.repository.SystemDiagnostics?>(null)
+    private val _navTarget = MutableStateFlow<String?>(null)
+    private val _isSessionAuthenticated = MutableStateFlow(false)
+    val navTarget = _navTarget.asStateFlow()
+
+    fun setNavTarget(target: String?) {
+        _navTarget.value = target
+    }
+
+    fun clearNavTarget() {
+        _navTarget.value = null
+    }
 
     val uiState: StateFlow<UiState> = combine(
         combine<Any?, StatePackA>(
@@ -141,7 +155,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             _isBackupBusy,
             _backupProgressMessage,
             _dailyStatement,
-            _systemDiagnostics
+            _systemDiagnostics,
+            _isSessionAuthenticated
         ) { args: Array<Any?> ->
             StatePackC(
                 args[0] as String?,
@@ -152,7 +167,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                 args[5] as Boolean,
                 args[6] as String?,
                 args[7] as DailyFinancialStatement?,
-                args[8] as com.example.data.repository.SystemDiagnostics?
+                args[8] as com.example.data.repository.SystemDiagnostics?,
+                args[9] as Boolean
             )
         }
     ) { packA, packB, packC ->
@@ -184,10 +200,22 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
             val inType = when (tFilter) {
                 "ALL" -> true
-                "INCOME" -> (txn.transactionType == "INCOMING_TRANSFER" || txn.direction == "CREDIT") && !txn.isInternalTransfer && txn.transactionType != "LOAN_DISBURSEMENT"
-                "EXPENSE" -> (txn.direction == "DEBIT" && txn.transactionType != "CASH_WITHDRAWAL" && !txn.isInternalTransfer)
-                "INTERNAL" -> txn.isInternalTransfer
-                "WITHDRAWAL" -> txn.transactionType == "CASH_WITHDRAWAL"
+                "INCOME" -> (txn.status == "SUCCESSFUL" || txn.status == "REVERSED") &&
+                    txn.direction == "CREDIT" &&
+                    !txn.isInternalTransfer &&
+                    txn.transactionType != "LOAN_DISBURSEMENT" &&
+                    txn.transactionType != "REVERSAL" &&
+                    txn.transactionType != "REFUND" &&
+                    txn.transactionType != "CASH_DEPOSIT"
+                "EXPENSE" -> (txn.status == "SUCCESSFUL" || txn.status == "REVERSED") &&
+                    txn.direction == "DEBIT" &&
+                    txn.transactionType != "CASH_WITHDRAWAL" &&
+                    txn.transactionType != "LOAN_REPAYMENT" &&
+                    !txn.isInternalTransfer &&
+                    txn.transactionType != "REVERSAL" &&
+                    txn.transactionType != "REFUND"
+                "INTERNAL" -> txn.isInternalTransfer && (txn.status == "SUCCESSFUL" || txn.status == "REVERSED")
+                "WITHDRAWAL" -> txn.transactionType == "CASH_WITHDRAWAL" && (txn.status == "SUCCESSFUL" || txn.status == "REVERSED")
                 else -> true
             }
 
@@ -225,6 +253,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             isPinLocked = packC.locked,
             isPinConfigured = securityManager.isPinEnabled(),
             isBiometricConfigured = securityManager.isBiometricEnabled(),
+            isDashboardGated = securityManager.isDashboardGated(),
+            isSessionAuthenticated = packC.sessionAuthenticated,
             localBackups = packC.localBackups,
             autoBackupSchedule = packC.autoSchedule,
             lastAutoBackupTimestamp = packC.lastAutoTs,
@@ -264,7 +294,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         val isBusy: Boolean,
         val progressMsg: String?,
         val dailyStatement: DailyFinancialStatement?,
-        val diagnostics: com.example.data.repository.SystemDiagnostics?
+        val diagnostics: com.example.data.repository.SystemDiagnostics?,
+        val sessionAuthenticated: Boolean
     )
 
     private fun getPeriodTimeRange(period: FilterPeriod): Pair<Long, Long> {
@@ -325,90 +356,118 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         val mtnAcc = accounts.find { it.provider == "MTN" }
         val cashAcc = accounts.find { it.provider == "CASH" }
 
-        var airtelCalc = airtelAcc?.openingBalance ?: 0.0
-        var mtnCalc = mtnAcc?.openingBalance ?: 0.0
-        var cashCalc = cashAcc?.openingBalance ?: 0.0
+        var airtelCalcMinor = airtelAcc?.openingBalanceMinor ?: 0L
+        var mtnCalcMinor = mtnAcc?.openingBalanceMinor ?: 0L
+        var cashCalcMinor = cashAcc?.openingBalanceMinor ?: 0L
 
-        var pIncome = 0.0
-        var pExpenses = 0.0
-        var pWithdrawals = 0.0
-        var pInternalTransfers = 0.0
-        var pFees = 0.0
+        var pGrossIncomeMinor = 0L
+        var pGrossExpensesMinor = 0L
+        var pLoanProceedsMinor = 0L
+        var pLoanRepaymentsMinor = 0L
+        var pCreditReversalsMinor = 0L
+        var pDebitReversalsMinor = 0L
+        var pWithdrawalsMinor = 0L
+        var pInternalTransfersMinor = 0L
+        var pFeesMinor = 0L
 
         for (t in transactions) {
-            if (t.status == "SUCCESSFUL") {
-                val isCredit = t.direction == "CREDIT"
-                val isDebit = t.direction == "DEBIT"
-                val isWithdrawal = t.transactionType == "CASH_WITHDRAWAL"
+            val isPosted = t.status == "SUCCESSFUL" || t.status == "REVERSED"
+            if (!isPosted) continue
 
-                when (t.provider) {
-                    "AIRTEL" -> {
-                        if (isCredit) {
-                            airtelCalc += t.amount
-                        } else if (isDebit) {
-                            airtelCalc -= (t.amount + t.fee)
-                            if (isWithdrawal) {
-                                cashCalc += t.amount
-                            }
-                        }
+            val isCredit = t.direction == "CREDIT"
+            val isDebit = t.direction == "DEBIT"
+            val isWithdrawal = t.transactionType == "CASH_WITHDRAWAL"
+            val isDeposit = t.transactionType == "CASH_DEPOSIT"
+
+            when (t.provider) {
+                "AIRTEL" -> {
+                    if (isCredit) {
+                        airtelCalcMinor += t.amountMinor
+                        if (isDeposit) cashCalcMinor -= t.amountMinor
+                        airtelCalcMinor -= t.feeMinor
+                    } else if (isDebit) {
+                        airtelCalcMinor -= (t.amountMinor + t.feeMinor)
+                        if (isWithdrawal) cashCalcMinor += t.amountMinor
                     }
-                    "MTN" -> {
-                        if (isCredit) {
-                            mtnCalc += t.amount
-                        } else if (isDebit) {
-                            mtnCalc -= (t.amount + t.fee)
-                            if (isWithdrawal) {
-                                cashCalc += t.amount
-                            }
-                        }
+                }
+                "MTN" -> {
+                    if (isCredit) {
+                        mtnCalcMinor += t.amountMinor
+                        if (isDeposit) cashCalcMinor -= t.amountMinor
+                        mtnCalcMinor -= t.feeMinor
+                    } else if (isDebit) {
+                        mtnCalcMinor -= (t.amountMinor + t.feeMinor)
+                        if (isWithdrawal) cashCalcMinor += t.amountMinor
                     }
-                    "CASH" -> {
-                        if (isCredit) cashCalc += t.amount else if (isDebit) cashCalc -= (t.amount + t.fee)
+                }
+                "CASH" -> {
+                    if (isCredit) {
+                        cashCalcMinor += t.amountMinor - t.feeMinor
+                    } else if (isDebit) {
+                        cashCalcMinor -= (t.amountMinor + t.feeMinor)
                     }
                 }
             }
 
             val inPeriod = if (period == FilterPeriod.ALL) true else t.transactionDate in startTime..endTime
-            if (inPeriod && t.status == "SUCCESSFUL") {
-                pFees += t.fee
+            if (inPeriod) {
+                pFeesMinor += t.feeMinor
                 if (t.isInternalTransfer) {
-                    pInternalTransfers += t.amount
-                } else if (t.transactionType == "CASH_WITHDRAWAL") {
-                    pWithdrawals += t.amount
-                } else if (t.transactionType == "LOAN_DISBURSEMENT") {
-                    // Loan proceeds: separate from earned income
-                } else if (t.direction == "CREDIT") {
-                    pIncome += t.amount
-                } else if (t.direction == "DEBIT") {
-                    pExpenses += t.amount
+                    pInternalTransfersMinor += t.amountMinor
+                } else {
+                    when (t.transactionType) {
+                        "CASH_WITHDRAWAL" -> pWithdrawalsMinor += t.amountMinor
+                        "CASH_DEPOSIT" -> { /* Moves cash into mobile money; net zero across wallets */ }
+                        "LOAN_DISBURSEMENT" -> pLoanProceedsMinor += t.amountMinor
+                        "LOAN_REPAYMENT" -> pLoanRepaymentsMinor += t.amountMinor
+                        "REVERSAL", "REFUND" -> {
+                            if (t.direction == "DEBIT") {
+                                pDebitReversalsMinor += t.amountMinor
+                            } else {
+                                pCreditReversalsMinor += t.amountMinor
+                            }
+                        }
+                        else -> {
+                            if (isCredit) {
+                                pGrossIncomeMinor += t.amountMinor
+                            } else if (isDebit) {
+                                pGrossExpensesMinor += t.amountMinor
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        val airtelReported = airtelAcc?.lastReportedBalance ?: airtelCalc
-        val mtnReported = mtnAcc?.lastReportedBalance ?: mtnCalc
-        val airtelDiff = airtelCalc - airtelReported
-        val mtnDiff = mtnCalc - mtnReported
-        val hasDiscrepancy = (kotlin.math.abs(airtelDiff) > 0.01 && airtelAcc?.lastReportedBalance != null) ||
-                             (kotlin.math.abs(mtnDiff) > 0.01 && mtnAcc?.lastReportedBalance != null)
-        val combined = airtelCalc + mtnCalc + cashCalc
+        val pIncomeMinor = (pGrossIncomeMinor - pDebitReversalsMinor).coerceAtLeast(0L)
+        val pExpensesMinor = (pGrossExpensesMinor - pCreditReversalsMinor).coerceAtLeast(0L)
+        val pNetCashFlowMinor = (pGrossIncomeMinor + pLoanProceedsMinor + pCreditReversalsMinor) -
+            (pGrossExpensesMinor + pLoanRepaymentsMinor + pDebitReversalsMinor + pFeesMinor)
+
+        val airtelReportedMinor = airtelAcc?.lastReportedBalanceMinor ?: airtelCalcMinor
+        val mtnReportedMinor = mtnAcc?.lastReportedBalanceMinor ?: mtnCalcMinor
+        val airtelDiffMinor = airtelCalcMinor - airtelReportedMinor
+        val mtnDiffMinor = mtnCalcMinor - mtnReportedMinor
+        val hasDiscrepancy = (airtelAcc?.lastReportedBalanceMinor != null && airtelDiffMinor != 0L) ||
+            (mtnAcc?.lastReportedBalanceMinor != null && mtnDiffMinor != 0L)
+        val combinedMinor = airtelCalcMinor + mtnCalcMinor + cashCalcMinor
 
         return FinancialMetrics(
-            combinedBalance = combined,
-            airtelReportedBalance = airtelReported,
-            airtelCalculatedBalance = airtelCalc,
-            airtelReconciliationDiff = airtelDiff,
-            mtnReportedBalance = mtnReported,
-            mtnCalculatedBalance = mtnCalc,
-            mtnReconciliationDiff = mtnDiff,
-            cashCalculatedBalance = cashCalc,
+            combinedBalance = Money.toZmw(combinedMinor),
+            airtelReportedBalance = Money.toZmw(airtelReportedMinor),
+            airtelCalculatedBalance = Money.toZmw(airtelCalcMinor),
+            airtelReconciliationDiff = Money.toZmw(airtelDiffMinor),
+            mtnReportedBalance = Money.toZmw(mtnReportedMinor),
+            mtnCalculatedBalance = Money.toZmw(mtnCalcMinor),
+            mtnReconciliationDiff = Money.toZmw(mtnDiffMinor),
+            cashCalculatedBalance = Money.toZmw(cashCalcMinor),
             hasReconciliationDiscrepancy = hasDiscrepancy,
-            periodIncome = pIncome,
-            periodExpenses = pExpenses,
-            periodWithdrawals = pWithdrawals,
-            periodInternalTransfers = pInternalTransfers,
-            periodFees = pFees,
-            periodNetCashFlow = pIncome - pExpenses
+            periodIncome = Money.toZmw(pIncomeMinor),
+            periodExpenses = Money.toZmw(pExpensesMinor),
+            periodWithdrawals = Money.toZmw(pWithdrawalsMinor),
+            periodInternalTransfers = Money.toZmw(pInternalTransfersMinor),
+            periodFees = Money.toZmw(pFeesMinor),
+            periodNetCashFlow = Money.toZmw(pNetCashFlowMinor)
         )
     }
 
@@ -454,14 +513,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun reconcileAccount(provider: String, targetBalance: Double) {
         viewModelScope.launch {
-            val txns = repository.getTransactions().filter { it.provider == provider && it.status == "SUCCESSFUL" }
-            val netMovement = txns.sumOf {
-                if (it.direction == "CREDIT") it.amount else -(it.amount + it.fee)
-            }
-            val neededOpening = targetBalance - netMovement
-            repository.updateOpeningBalance(provider, neededOpening)
             repository.reconcileAccount(provider, targetBalance)
-            showMessage("$provider reconciled! Opening balance adjusted to ZMW ${"%.2f".format(neededOpening)}")
+            showMessage("$provider balance updated to match ZMW ${"%.2f".format(targetBalance)}")
             refreshDailyStatement()
         }
     }
@@ -469,7 +522,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     fun resolveReview(id: Long, approved: Boolean, category: String? = null) {
         viewModelScope.launch {
             repository.resolveReview(id, approved, category)
-            showMessage(if (approved) "Transaction approved and posted" else "Transaction rejected")
+            showMessage(if (approved) "Transaction confirmed and saved" else "Transaction ignored")
             refreshDailyStatement()
         }
     }
@@ -477,7 +530,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     fun resolveDiscrepancy(id: Long, notes: String) {
         viewModelScope.launch {
             repository.resolveDiscrepancy(id, notes)
-            showMessage("Discrepancy marked as resolved")
+            showMessage("Balance mismatch marked as resolved")
             refreshDailyStatement()
         }
     }
@@ -493,7 +546,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     fun addManualTransaction(transaction: Transaction) {
         viewModelScope.launch {
             repository.insertTransaction(transaction)
-            showMessage("Transaction added successfully")
+            showMessage("Transaction saved")
             refreshDailyStatement()
         }
     }
@@ -517,7 +570,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleInternalTransfer(id: Long) {
         viewModelScope.launch {
             repository.toggleInternalTransfer(id)
-            showMessage("Internal transfer status toggled")
+            showMessage("Wallet transfer setting updated")
             refreshDailyStatement()
             refreshSystemDiagnostics()
         }
@@ -531,11 +584,11 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val rev = repository.postCompensatingReversal(id, reason)
             if (rev != null) {
-                showMessage("Compensating reversal posted for Txn #$id")
+                showMessage("Adjustment added to undo transaction")
                 refreshDailyStatement()
                 refreshSystemDiagnostics()
             } else {
-                showMessage("Transaction not found or already reversed")
+                showMessage("This transaction was already undone or not found")
             }
         }
     }
@@ -550,33 +603,33 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             when (val res = repository.processIncomingSms(sender, body)) {
                 is IngestionResult.Success -> {
-                    val msg = "Success: Recorded ${res.transaction.provider} ZMW ${"%.2f".format(res.transaction.amount)}" +
-                            if (res.isInternalTransfer) " (Linked Internal Transfer)" else ""
+                    val msg = "Saved ${res.transaction.provider} transaction: ZMW ${"%.2f".format(res.transaction.amount)}" +
+                        if (res.isInternalTransfer) " (Wallet transfer)" else ""
                     showMessage(msg)
                     onResult(msg)
                 }
                 is IngestionResult.Merged -> {
-                    val msg = "Merged: ${res.reason} (Amount: ZMW ${"%.2f".format(res.transaction.amount)})"
+                    val msg = "Combined duplicate SMS (ZMW ${"%.2f".format(res.transaction.amount)})"
                     showMessage(msg)
                     onResult(msg)
                 }
                 is IngestionResult.BalanceUpdated -> {
-                    val msg = "Balance Updated: ${res.provider} reported balance is ZMW ${"%.2f".format(res.newBalance)}"
+                    val msg = "${res.provider} balance updated: ZMW ${"%.2f".format(res.newBalance)}"
                     showMessage(msg)
                     onResult(msg)
                 }
                 is IngestionResult.ReviewNeeded -> {
-                    val msg = "Recorded for Review: ZMW ${"%.2f".format(res.transaction.amount)}"
+                    val msg = "Saved for your review: ZMW ${"%.2f".format(res.transaction.amount)}"
                     showMessage(msg)
                     onResult(msg)
                 }
                 is IngestionResult.Duplicate -> {
-                    showMessage("Duplicate detected: ${res.reason}")
-                    onResult("Duplicate: ${res.reason}")
+                    showMessage("Already recorded: ${res.reason}")
+                    onResult("Already recorded: ${res.reason}")
                 }
                 is IngestionResult.Failed -> {
-                    showMessage("Failed: ${res.error}")
-                    onResult("Failed: ${res.error}")
+                    showMessage("Could not read SMS: ${res.error}")
+                    onResult("Could not read SMS: ${res.error}")
                 }
             }
             refreshDailyStatement()
@@ -648,6 +701,15 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         showMessage("Security PIN disabled")
     }
 
+    fun setDashboardGated(enabled: Boolean) {
+        securityManager.setDashboardGated(enabled)
+        showMessage(if (enabled) "Dashboard security enabled" else "Dashboard security disabled")
+    }
+
+    fun authenticateSession() {
+        _isSessionAuthenticated.value = true
+    }
+
     init {
         refreshLocalBackups()
         loadAutoBackupSchedule()
@@ -682,14 +744,14 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     fun createEncryptedBackup(password: String, onResult: (Result<java.io.File>) -> Unit = {}) {
         viewModelScope.launch {
             _isBackupBusy.value = true
-            _backupProgressMessage.value = "Encrypting financial database with AES-256-GCM..."
+            _backupProgressMessage.value = "Creating password-protected backup..."
             try {
                 val res = backupManager.createBackup(password = password, isAuto = false)
                 refreshLocalBackups()
                 if (res.isSuccess) {
-                    showMessage("Encrypted backup (.echomoney) created successfully")
+                    showMessage("Encrypted backup saved")
                 } else {
-                    showMessage("Backup failed: ${res.exceptionOrNull()?.message}")
+                    showMessage("Backup failed: ${res.exceptionOrNull()?.message ?: "Unknown error"}")
                 }
                 onResult(res)
             } finally {
@@ -702,14 +764,14 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     fun exportEncryptedBackup(password: String, outputStream: java.io.OutputStream, onResult: (Result<java.io.File>) -> Unit = {}) {
         viewModelScope.launch {
             _isBackupBusy.value = true
-            _backupProgressMessage.value = "Exporting encrypted backup (.echomoney)..."
+            _backupProgressMessage.value = "Saving encrypted backup file..."
             try {
                 val res = backupManager.createBackup(password = password, isAuto = false, targetOutputStream = outputStream)
                 refreshLocalBackups()
                 if (res.isSuccess) {
-                    showMessage("Backup exported successfully")
+                    showMessage("Backup file exported")
                 } else {
-                    showMessage("Export failed: ${res.exceptionOrNull()?.message}")
+                    showMessage("Export failed: ${res.exceptionOrNull()?.message ?: "Unknown error"}")
                 }
                 onResult(res)
             } finally {
@@ -732,22 +794,22 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _isBackupBusy.value = true
             _backupProgressMessage.value = if (mode == com.example.backup.RestoreMode.FULL_REPLACE)
-                "Creating safety snapshot & restoring database..."
-            else "Merging transactions & verifying integrity..."
+                "Saving safety copy & restoring your data..."
+            else "Adding missing transactions & checking records..."
 
             try {
                 val res = backupManager.restoreBackup(inputStream, password, mode)
                 if (res.isSuccess) {
                     val data = res.getOrNull()
                     if (data != null && data.mode == com.example.backup.RestoreMode.FULL_REPLACE) {
-                        showMessage("Full restore complete: ${data.transactionsImported} transactions loaded")
+                        showMessage("Restore complete: ${data.transactionsImported} entries loaded")
                     } else if (data != null) {
-                        showMessage("Merge complete: ${data.transactionsImported} added, ${data.transactionsSkipped} duplicates skipped")
+                        showMessage("Restore complete: ${data.transactionsImported} added, ${data.transactionsSkipped} already existed")
                     }
                     refreshLocalBackups()
                     refreshDailyStatement()
                 } else {
-                    showMessage("Restore failed: ${res.exceptionOrNull()?.message}")
+                    showMessage("Restore failed: ${res.exceptionOrNull()?.message ?: "Check your password"}")
                 }
                 onResult(res)
             } finally {
@@ -764,8 +826,17 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                 refreshLocalBackups()
                 showMessage("Backup deleted")
             } else {
-                showMessage("Failed to delete backup")
+                showMessage("Could not delete backup")
             }
+        }
+    }
+
+    fun deleteAllLocalBackups() {
+        viewModelScope.launch {
+            val count = _localBackups.value.size
+            _localBackups.value.forEach { backupManager.deleteLocalBackup(it.filePath) }
+            refreshLocalBackups()
+            showMessage("Deleted $count saved backups")
         }
     }
 }

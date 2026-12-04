@@ -51,6 +51,9 @@ interface AccountDao {
     @Query("UPDATE accounts SET openingBalanceMinor = :balanceMinor WHERE provider = :provider")
     suspend fun updateOpeningBalanceMinor(provider: String, balanceMinor: Long)
 
+    @Query("UPDATE accounts SET lastReportedBalanceMinor = :balanceMinor, lastBalanceUpdate = :timestamp, reconciledAt = :timestamp, isReconciled = 1 WHERE provider = :provider")
+    suspend fun markReconciledMinor(provider: String, balanceMinor: Long, timestamp: Long)
+
     suspend fun updateLastReportedBalance(provider: String, balance: Double, timestamp: Long) {
         updateLastReportedBalanceMinor(provider, com.example.data.model.Money.fromZmw(balance), timestamp)
     }
@@ -142,6 +145,12 @@ interface JournalDao {
 
     @Query("DELETE FROM journal_entries WHERE transactionId = :transactionId")
     suspend fun deleteJournalForTransaction(transactionId: Long)
+
+    @Query("DELETE FROM journal_lines")
+    suspend fun deleteAllJournalLines()
+
+    @Query("DELETE FROM journal_entries")
+    suspend fun deleteAllJournalEntries()
 }
 
 @Dao
@@ -187,6 +196,15 @@ interface ReconciliationDiscrepancyDao {
 
     @Query("UPDATE reconciliation_discrepancies SET isResolved = 1, resolutionNotes = :notes WHERE id = :id")
     suspend fun resolveDiscrepancy(id: Long, notes: String)
+
+    @Query("SELECT * FROM reconciliation_discrepancies WHERE provider = :provider AND isResolved = 0 ORDER BY timestamp DESC")
+    suspend fun getUnresolvedDiscrepanciesForProvider(provider: String): List<ReconciliationDiscrepancy>
+
+    @Query("UPDATE reconciliation_discrepancies SET isResolved = 1, resolutionNotes = :notes WHERE provider = :provider AND isResolved = 0")
+    suspend fun resolveAllForProvider(provider: String, notes: String)
+
+    @Query("DELETE FROM reconciliation_discrepancies")
+    suspend fun deleteAllDiscrepancies()
 }
 
 @Dao
@@ -241,4 +259,7 @@ interface AppSettingDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun setSetting(setting: AppSetting)
+
+    @Query("DELETE FROM app_settings WHERE settingKey LIKE 'last_explicit_balance_ts_%'")
+    suspend fun clearBalanceTimestamps()
 }

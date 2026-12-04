@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,21 +9,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,17 +43,22 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.AtmosphericGlassBackground
 import com.example.ui.components.GlassBox
 import com.example.ui.components.ProviderBadge
+import com.example.ui.components.ScreenHeader
 import com.example.ui.theme.AirtelRed
 import com.example.ui.theme.CashTeal
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
 import com.example.ui.theme.GlassBorderDefault
 import com.example.ui.theme.GlassBorderTop
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MtnYellow
-import com.example.ui.theme.MutedGrey
-import com.example.ui.theme.OffWhite
+import com.example.ui.theme.MutedSilver
+import com.example.ui.theme.ObsidianHeroGradient
+import com.example.ui.theme.ObsidianTrack
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
+import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.SubtleGrey
 import com.example.ui.viewmodel.UiState
 import java.text.SimpleDateFormat
@@ -59,30 +69,83 @@ import kotlin.math.abs
 @Composable
 fun AccountsScreen(
     state: UiState,
+    isBalancesHidden: Boolean = false,
     onOpenReconcile: (String) -> Unit
 ) {
     val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.ENGLISH)
 
     AtmosphericGlassBackground {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("accounts_screen"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
             item {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("ACCOUNT", color = OffWhite, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("BALANCES", color = ElectricIndigoLight, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                ScreenHeader(
+                    titleLeading = "YOUR",
+                    titleAccent = "WALLETS",
+                    subtitle = "Compare your SMS balance with your recorded total"
+                )
+            }
+
+            // Asset Allocation Overview Card
+            item {
+                val aBal = state.metrics.airtelCalculatedBalance.coerceAtLeast(0.0)
+                val mBal = state.metrics.mtnCalculatedBalance.coerceAtLeast(0.0)
+                val cBal = state.metrics.cashCalculatedBalance.coerceAtLeast(0.0)
+                val sum = (aBal + mBal + cBal).coerceAtLeast(1.0)
+
+                GlassBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.35f))),
+                    backgroundBrush = ObsidianHeroGradient
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TOTAL ACROSS WALLETS",
+                                color = MutedSilver,
+                                style = MaterialTheme.typography.labelMedium,
+                                letterSpacing = 1.sp
+                            )
+                            Text(
+                                text = if (isBalancesHidden) "ZMW ••••••" else "ZMW ${"%,.2f".format(state.metrics.combinedBalance)}",
+                                color = SoftWhite,
+                                fontFamily = MonoFontFamily,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ObsidianTrack),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (aBal > 0) Box(modifier = Modifier.weight((aBal / sum).toFloat()).fillMaxSize().background(AirtelRed))
+                            if (mBal > 0) Box(modifier = Modifier.weight((mBal / sum).toFloat()).fillMaxSize().background(MtnYellow))
+                            if (cBal > 0) Box(modifier = Modifier.weight((cBal / sum).toFloat()).fillMaxSize().background(CashTeal))
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            AllocationShareDot("Airtel", (aBal / sum * 100).toInt(), AirtelRed)
+                            AllocationShareDot("MTN", (mBal / sum * 100).toInt(), MtnYellow)
+                            AllocationShareDot("Cash", (cBal / sum * 100).toInt(), CashTeal)
+                        }
                     }
-                    Text("Reconcile SMS-reported balances with ledger calculations", color = MutedGrey, fontSize = 12.sp)
                 }
             }
 
@@ -97,6 +160,7 @@ fun AccountsScreen(
                     reportedBalance = state.metrics.airtelReportedBalance,
                     calculatedBalance = state.metrics.airtelCalculatedBalance,
                     lastUpdate = airtelAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
+                    hideAmount = isBalancesHidden,
                     onReconcile = { onOpenReconcile("AIRTEL") }
                 )
             }
@@ -106,12 +170,13 @@ fun AccountsScreen(
                 val mtnAcc = state.accounts.find { it.provider == "MTN" }
                 AccountGlassReconciliationCard(
                     provider = "MTN",
-                    accountName = "MTN Mobile Money Zambia",
+                    accountName = "MTN MoMo Zambia",
                     brandColor = MtnYellow,
                     openingBalance = mtnAcc?.openingBalance ?: 0.0,
                     reportedBalance = state.metrics.mtnReportedBalance,
                     calculatedBalance = state.metrics.mtnCalculatedBalance,
                     lastUpdate = mtnAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
+                    hideAmount = isBalancesHidden,
                     onReconcile = { onOpenReconcile("MTN") }
                 )
             }
@@ -128,6 +193,7 @@ fun AccountsScreen(
                     calculatedBalance = state.metrics.cashCalculatedBalance,
                     lastUpdate = null,
                     isCash = true,
+                    hideAmount = isBalancesHidden,
                     onReconcile = { onOpenReconcile("CASH") }
                 )
             }
@@ -143,17 +209,17 @@ fun AccountsScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        Icon(Icons.Default.Info, contentDescription = null, tint = ElectricIndigoLight, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Default.Info, contentDescription = null, tint = ElectricIndigoLight, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("How Balance Reconciliation Works", color = OffWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Why Balances Might Differ", color = SoftWhite, style = MaterialTheme.typography.titleSmall)
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                "• Reported Balance: Extracted directly from your latest provider confirmation SMS (e.g., 'Airtel Money bal is ZMW 18.22' or 'Your new balance: 30.76 ZMW').\n" +
-                                "• Calculated Balance: Sum of your configured opening balance plus all detected income minus recorded expenses.\n" +
-                                "• Difference: Represents untracked transactions before the app was installed or cash withdrawals. Tap Reconcile to adjust baseline.",
-                                color = MutedGrey,
-                                fontSize = 11.sp,
+                                "• Latest SMS Balance: Updated automatically from your newest Airtel or MTN SMS.\n" +
+                                "• Calculated Balance: Your starting balance plus money in, minus money out.\n" +
+                                "• Mismatch: Happens if you had transactions before installing the app. Tap Update Balance to match them.",
+                                color = MutedSilver,
+                                style = MaterialTheme.typography.bodySmall,
                                 lineHeight = 17.sp
                             )
                         }
@@ -163,6 +229,25 @@ fun AccountsScreen(
         }
     }
 }
+
+@Composable
+private fun AllocationShareDot(label: String, pct: Int, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = "$label $pct%",
+            color = MutedSilver,
+            fontFamily = MonoFontFamily,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
 }
 
 @Composable
@@ -175,6 +260,7 @@ private fun AccountGlassReconciliationCard(
     calculatedBalance: Double,
     lastUpdate: String?,
     isCash: Boolean = false,
+    hideAmount: Boolean = false,
     onReconcile: () -> Unit
 ) {
     val diff = reportedBalance - calculatedBalance
@@ -184,7 +270,7 @@ private fun AccountGlassReconciliationCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         borderBrush = Brush.verticalGradient(
-            listOf(brandColor.copy(alpha = 0.7f), GlassBorderDefault)
+            listOf(brandColor.copy(alpha = 0.6f), GlassBorderDefault)
         )
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -194,16 +280,50 @@ private fun AccountGlassReconciliationCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
                     ProviderBadge(provider = provider)
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(accountName, color = OffWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column {
+                        Text(
+                            text = accountName,
+                            color = SoftWhite,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (lastUpdate != null) {
+                            Text("Updated $lastUpdate", color = SubtleGrey, fontSize = 10.sp)
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                if (lastUpdate != null) {
-                    Text("Updated $lastUpdate", color = SubtleGrey, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                if (!isCash) {
+                    val statusColor = if (isBalanced) RestrainedGreen else RestrainedRed
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(statusColor.copy(alpha = 0.14f))
+                            .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isBalanced) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isBalanced) "Matched" else "Mismatch",
+                            color = statusColor,
+                            fontFamily = DisplayFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -211,50 +331,44 @@ private fun AccountGlassReconciliationCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Reported Balance
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isCash) "Current Cash" else "SMS Reported Bal",
+                        text = if (isCash) "Physical Cash" else "Latest SMS Balance",
                         color = SubtleGrey,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
-                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "ZMW ${"%,.2f".format(reportedBalance)}",
-                        color = OffWhite,
+                        text = if (hideAmount) "ZMW ••••" else "ZMW ${"%,.2f".format(reportedBalance)}",
+                        color = SoftWhite,
+                        fontFamily = MonoFontFamily,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
-                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Calculated Balance
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Ledger Calculated",
+                        text = "Calculated Balance",
                         color = SubtleGrey,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
-                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "ZMW ${"%,.2f".format(calculatedBalance)}",
-                        color = OffWhite,
+                        text = if (hideAmount) "ZMW ••••" else "ZMW ${"%,.2f".format(calculatedBalance)}",
+                        color = SoftWhite,
+                        fontFamily = MonoFontFamily,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
-                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -262,34 +376,27 @@ private fun AccountGlassReconciliationCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Details and Diff Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Opening Bal: ZMW ${"%.2f".format(openingBalance)}",
+                    text = if (hideAmount) "Starting: ZMW ••••" else "Starting: ZMW ${"%,.2f".format(openingBalance)}",
                     color = SubtleGrey,
+                    fontFamily = MonoFontFamily,
                     fontSize = 11.sp,
                     maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.width(6.dp))
-
-                if (!isCash) {
-                    val diffColor = if (isBalanced) RestrainedGreen else RestrainedRed
+                if (!isCash && !isBalanced) {
                     Text(
-                        text = if (isBalanced) "Reconciled ✓" else "Diff: ZMW ${"%,.2f".format(diff)}",
-                        color = diffColor,
+                        text = if (hideAmount) "Diff: ••••" else "Diff: ZMW ${"%,.2f".format(diff)}",
+                        color = RestrainedRed,
+                        fontFamily = MonoFontFamily,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -298,14 +405,22 @@ private fun AccountGlassReconciliationCard(
 
             OutlinedButton(
                 onClick = onReconcile,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("reconcile_button_${provider.lowercase()}"),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
-                border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderDefault),
+                border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.4f)),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Configure & Reconcile $provider", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Update $provider Balance",
+                    fontFamily = DisplayFontFamily,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

@@ -384,4 +384,163 @@ class SmsParserUnitTest {
         val parsed = SmsParsingEngine.parse("117", sms)
         assertNull("Bundle expiration notice must be rejected", parsed)
     }
+
+    // 17. Fixture 10: Airtel Incoming P2P with Date & Balance
+    @Test
+    fun testAirtel_IncomingP2P_WithDateAndBalance() {
+        val sms = "You have received ZMW 50.00 from Chileshe Mwape (0977112233) on 2026-11-02 09:15:20. TID: MP261102.0915.A10293. Balance: ZMW 50.90"
+        val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
+        assertNotNull(parsed)
+        assertEquals("AIRTEL", parsed?.provider)
+        assertEquals("INCOMING_TRANSFER", parsed?.transactionType)
+        assertEquals("CREDIT", parsed?.direction)
+        assertEquals(5000L, parsed?.amountMinor)
+        assertEquals(5090L, parsed?.balanceAfterMinor)
+        assertEquals("Chileshe Mwape (0977112233)", parsed?.sender)
+        assertEquals("MP261102.0915.A10293", parsed?.transactionReference)
+        assertEquals(false, parsed?.requiresReview)
+        assertTrue(parsed?.hasExplicitDate == true)
+    }
+
+    // 18. Fixture 11: Airtel Cash Deposit
+    @Test
+    fun testAirtel_CashDeposit() {
+        val sms = "Cash deposit of ZMW 200.00 by Agent LUSAKA CENTRAL BOOTH on 2026-11-02 10:00:00. TID: MP261102.1000.C44910. New balance: ZMW 250.90"
+        val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
+        assertNotNull(parsed)
+        assertEquals("AIRTEL", parsed?.provider)
+        assertEquals("CASH_DEPOSIT", parsed?.transactionType)
+        assertEquals("CREDIT", parsed?.direction)
+        assertEquals(20000L, parsed?.amountMinor)
+        assertEquals(25090L, parsed?.balanceAfterMinor)
+        assertEquals("MP261102.1000.C44910", parsed?.transactionReference)
+        assertEquals("LUSAKA CENTRAL BOOTH", parsed?.merchantOrAgent)
+    }
+
+    // 19. Fixture 12: Airtel ZESCO Utility Token Payment
+    @Test
+    fun testAirtel_UtilityPaymentWithToken() {
+        val sms = "Payment of ZMW 100.00 to ZESCO PREPAID successful. Token: 4920-1192-3381-0029. Fee: ZMW 0.00. Bal: ZMW 150.90. TID: MP261102.1045.Z88102"
+        val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
+        assertNotNull(parsed)
+        assertEquals("AIRTEL", parsed?.provider)
+        assertEquals("MERCHANT_PAYMENT", parsed?.transactionType)
+        assertEquals("DEBIT", parsed?.direction)
+        assertEquals("Utility Bills", parsed?.categoryName)
+        assertEquals(10000L, parsed?.amountMinor)
+        assertEquals(0L, parsed?.feeMinor)
+        assertEquals(15090L, parsed?.balanceAfterMinor)
+        assertEquals("ZESCO PREPAID", parsed?.recipient)
+        assertEquals("Token: 4920-1192-3381-0029", parsed?.description)
+        assertEquals("MP261102.1045.Z88102", parsed?.transactionReference)
+        assertEquals(false, parsed?.requiresReview)
+    }
+
+    // 20. Fixture 13: MTN P2P Outgoing Transfer with Fee
+    @Test
+    fun testMtn_OutgoingTransferWithFee() {
+        val sms = "Yello. You have transferred ZMW 80.00 to Mulenga Kaunda (0966445566). Fee: ZMW 2.00. Your new balance: 56.26 ZMW. Financial Transaction ID: 10979102834."
+        val parsed = SmsParsingEngine.parse("MTNMoMo", sms)
+        assertNotNull(parsed)
+        assertEquals("MTN", parsed?.provider)
+        assertEquals("OUTGOING_TRANSFER", parsed?.transactionType)
+        assertEquals("DEBIT", parsed?.direction)
+        assertEquals(8000L, parsed?.amountMinor)
+        assertEquals(200L, parsed?.feeMinor)
+        assertEquals(5626L, parsed?.balanceAfterMinor)
+        assertEquals("Mulenga Kaunda (0966445566)", parsed?.recipient)
+        assertEquals("10979102834", parsed?.transactionReference)
+        assertEquals(false, parsed?.requiresReview)
+    }
+
+    // 21. Fixture 14: MTN Reversal Format B
+    @Test
+    fun testMtn_ReversalCompletedFormat() {
+        val sms = "Yello. Reversal of ZMW 80.00 for transaction 10979102834 has been completed. Your new balance: 136.26 ZMW. Financial Transaction ID: 10979981240."
+        val parsed = SmsParsingEngine.parse("MTNMoMo", sms)
+        assertNotNull(parsed)
+        assertEquals("MTN", parsed?.provider)
+        assertEquals("REVERSAL", parsed?.transactionType)
+        assertEquals("CREDIT", parsed?.direction)
+        assertEquals(8000L, parsed?.amountMinor)
+        assertEquals(13626L, parsed?.balanceAfterMinor)
+        assertEquals("10979102834", parsed?.originalTransactionReference)
+        assertEquals("10979981240", parsed?.transactionReference)
+    }
+
+    // 22. Fixture 15: Airtel Reversal Format B
+    @Test
+    fun testAirtel_ReversalCompletedFormat() {
+        val sms = "Reversal of ZMW 100.00 for TID MP261102.1045.Z88102 completed. New balance ZMW 250.90. TID: MP261102.1130.R99102"
+        val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
+        assertNotNull(parsed)
+        assertEquals("AIRTEL", parsed?.provider)
+        assertEquals("REVERSAL", parsed?.transactionType)
+        assertEquals("CREDIT", parsed?.direction)
+        assertEquals(10000L, parsed?.amountMinor)
+        assertEquals(25090L, parsed?.balanceAfterMinor)
+        assertEquals("MP261102.1045.Z88102", parsed?.originalTransactionReference)
+        assertEquals("MP261102.1130.R99102", parsed?.transactionReference)
+    }
+
+    // 23. Fixture 16: Airtel Account Balance Enquiry with Timestamp
+    @Test
+    fun testAirtel_AccountBalanceWithDate() {
+        val sms = "Dear Customer, your Airtel Money account balance is ZMW 250.90 as at 02/11/2026 12:00:00. Thank you."
+        val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
+        assertNotNull(parsed)
+        assertEquals("AIRTEL", parsed?.provider)
+        assertEquals("BALANCE_UPDATE", parsed?.transactionType)
+        assertEquals("NONE", parsed?.direction)
+        assertEquals(0L, parsed?.amountMinor)
+        assertEquals(25090L, parsed?.balanceAfterMinor)
+        assertTrue(parsed?.hasExplicitDate == true)
+    }
+
+    // 24. Fixture 17: MTN Available Mobile Money Balance Enquiry
+    @Test
+    fun testMtn_AvailableBalanceEnquiry() {
+        val sms = "Yello! Your available Mobile Money balance is 136.26 ZMW. Financial Transaction Id: 10980011223."
+        val parsed = SmsParsingEngine.parse("MTNMoMo", sms)
+        assertNotNull(parsed)
+        assertEquals("MTN", parsed?.provider)
+        assertEquals("BALANCE_UPDATE", parsed?.transactionType)
+        assertEquals("NONE", parsed?.direction)
+        assertEquals(0L, parsed?.amountMinor)
+        assertEquals(13626L, parsed?.balanceAfterMinor)
+    }
+
+    // 25. Fixture 18: Airtel NaSova Loan Repayment
+    @Test
+    fun testAirtel_LoanRepayment() {
+        val sms = "Your NaSova loan repayment of ZMW 148.00 to FIKILIZA has been processed. New balance: ZMW 102.90. TID: LN261102.1400.P33819"
+        val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
+        assertNotNull(parsed)
+        assertEquals("AIRTEL", parsed?.provider)
+        assertEquals("LOAN_REPAYMENT", parsed?.transactionType)
+        assertEquals("DEBIT", parsed?.direction)
+        assertEquals(14800L, parsed?.amountMinor)
+        assertEquals(10290L, parsed?.balanceAfterMinor)
+        assertEquals("LN261102.1400.P33819", parsed?.transactionReference)
+    }
+
+    // 26. Non-transactional rejections (numbers + mobile-money mentions that are NOT transactions)
+    @Test
+    fun testNonTransactionalMessagesWithAmountsAndMoMoKeywords_AreRejected() {
+        val cases = listOf(
+            "MTNMoMo" to "Yello! Stand a chance to win ZMW 50,000 when you transact using MTN Mobile Money today!",
+            "AirtelMoney" to "Dial *115# to buy a K20 data bundle and enjoy 50% bonus with Airtel Money!",
+            "AirtelMoney" to "Your OTP is 482190 to confirm payment of ZMW 250.00. Never share your Airtel Money PIN.",
+            "MTNMoMo" to "Yello! Please enter your PIN to approve payment of ZMW 120.00 to ZESCO. Pending approval.",
+            "AirtelMoney" to "Dear Customer, you qualify for a NaSova loan up to ZMW 1,500 via Airtel Money. Dial *115# to apply.",
+            "AirtelMoney" to "Reminder: Your NaSova loan of ZMW 148.00 is due on 10-Nov-2026. Please repay to avoid penalty.",
+            "MTN" to "Yello! Your 5GB bundle has expired. Your main account balance is K12.50.",
+            "Airtel" to "You have used 90% of your 2GB bundle. Dial *115# to recharge K10 airtime.",
+            "ZANACO" to "ZANACO Alert: Debit of ZMW 250.00 at Shoprite. Avail Bal ZMW 1,400.00. Ref: ZNC99123",
+            "Friend" to "I paid K150 at the shop just now, check your phone"
+        )
+        for ((sender, body) in cases) {
+            assertNull("Expected null for non-transactional SMS from $sender: $body", SmsParsingEngine.parse(sender, body))
+        }
+    }
 }

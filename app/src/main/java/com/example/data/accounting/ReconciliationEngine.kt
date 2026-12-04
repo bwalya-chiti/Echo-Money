@@ -25,6 +25,20 @@ data class AccountReconciliationStatus(
 
 object ReconciliationEngine {
 
+    suspend fun calculateNetLedgerMovementMinor(database: AppDatabase, provider: String): Long {
+        val accountDao = database.accountDao()
+        val journalDao = database.journalDao()
+
+        val walletCode = AccountingEngine.getWalletAccountCode(provider)
+        val account = accountDao.getAccountByCode(walletCode)
+            ?: accountDao.getAccountByProvider(provider)
+            ?: return 0L
+
+        val debits = journalDao.getSumDebitsForAccount(account.id) ?: 0L
+        val credits = journalDao.getSumCreditsForAccount(account.id) ?: 0L
+        return debits - credits
+    }
+
     suspend fun calculateRunningBalance(database: AppDatabase, provider: String): Long {
         val accountDao = database.accountDao()
         val journalDao = database.journalDao()
@@ -86,28 +100,42 @@ object ReconciliationEngine {
         val discrepancyDao = database.reconciliationDiscrepancyDao()
         val auditEventDao = database.auditEventDao()
 
-        if (discrepancyMinor != 0L) {
-            discrepancyDao.insertDiscrepancy(
-                ReconciliationDiscrepancy(
-                    provider = provider,
-                    reportedBalanceMinor = reportedBalanceMinor,
-                    calculatedBalanceMinor = calculated,
-                    discrepancyMinor = discrepancyMinor,
-                    transactionReference = reference,
-                    timestamp = timestamp,
-                    isResolved = false,
-                    resolutionNotes = "Discrepancy of ${Money.format(discrepancyMinor)} detected against reported balance"
-                )
+        if (discrepancyMinor == 0L) {
+            discrepancyDao.resolveAllForProvider(
+                provider,
+                "Auto-resolved: ledger balance matches reported SMS balance (${Money.format(reportedBalanceMinor)})"
             )
-
-            auditEventDao.insertAuditEvent(
-                AuditEvent(
-                    eventType = "DISCREPANCY_DETECTED",
-                    recordTable = "reconciliation_discrepancies",
-                    recordId = null,
-                    details = "Provider $provider reported ${Money.format(reportedBalanceMinor)} but ledger calculated ${Money.format(calculated)} (difference: ${Money.format(discrepancyMinor)})"
-                )
-            )
+            return
         }
+
+        val existing = discrepancyDao.getUnresolvedDiscrepanciesForProvider(provider)
+        val isDuplicate = existing.any {
+            it.reportedBalanceMinor == reportedBalanceMinor &&
+                it.calculatedBalanceMinor == calculated &&
+                it.transactionReference == reference
+        }
+        if (isDuplicate) return
+
+        discrepancyDao.insertDiscrepancy(
+            ReconciliationDiscrepancy(
+                provider = provider,
+                reportedBalanceMinor = reportedBalanceMinor,
+                calculatedBalanceMinor = calculated,
+                discrepancyMinor = discrepancyMinor,
+                transactionReference = reference,
+                timestamp = timestamp,
+                isResolved = false,
+                resolutionNotes = "Discrepancy of ${Money.format(discrepancyMinor)} detected against reported balance"
+            )
+        )
+
+        auditEventDao.insertAuditEvent(
+            AuditEvent(
+                eventType = "DISCREPANCY_DETECTED",
+                recordTable = "reconciliation_discrepancies",
+                recordId = null,
+                details = "Provider $provider reported ${Money.format(reportedBalanceMinor)} but ledger calculated ${Money.format(calculated)} (difference: ${Money.format(discrepancyMinor)})"
+            )
+        )
     }
 }

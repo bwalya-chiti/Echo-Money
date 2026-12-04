@@ -44,19 +44,19 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                     is IngestionResult.Success -> {
                         val t = result.transaction
                         val title = if (result.isInternalTransfer) {
-                            "Linked Internal Transfer: ZMW ${"%.2f".format(t.amount)}"
+                            "Wallet Transfer: ZMW ${"%.2f".format(t.amount)}"
                         } else {
                             "${t.provider} ${t.categoryName}: ZMW ${"%.2f".format(t.amount)}"
                         }
-                        val desc = t.recipient?.let { "To: $it" } ?: t.sender?.let { "From: $it" } ?: t.description ?: "Auto-recorded"
+                        val desc = t.recipient?.let { "To: $it" } ?: t.sender?.let { "From: $it" } ?: t.description ?: "Saved automatically"
                         NotificationHelper.showTransactionNotification(context, title, desc)
                     }
                     is IngestionResult.ReviewNeeded -> {
                         val t = result.transaction
                         NotificationHelper.showTransactionNotification(
                             context,
-                            "Review Transaction: ZMW ${"%.2f".format(t.amount)}",
-                            "Uncertain parsing. Tap to review in Echo Money."
+                            "Check Transaction: ZMW ${"%.2f".format(t.amount)}",
+                            "Please confirm this message in Echo Money."
                         )
                     }
                     is IngestionResult.Merged -> {

@@ -4,6 +4,7 @@ import com.example.data.AppDatabase
 import com.example.data.accounting.AccountingEngine
 import com.example.data.accounting.ReconciliationEngine
 import com.example.data.model.Account
+import com.example.data.model.AppSetting
 import com.example.data.model.AuditEvent
 import com.example.data.model.Category
 import com.example.data.model.InternalTransfer
@@ -15,6 +16,7 @@ import com.example.data.model.SmsLog
 import com.example.data.model.Transaction
 import com.example.data.model.TransactionRelationship
 import com.example.parser.ParsedTransaction
+import com.example.parser.SmsMessageClassifier
 import com.example.parser.SmsParsingEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -81,15 +83,52 @@ class TransactionRepository(private val database: AppDatabase) {
     }
 
     suspend fun reconcileAccount(provider: String, targetBalance: Double) = withContext(Dispatchers.IO) {
-        val minor = Money.fromZmw(targetBalance)
-        accountDao.updateLastReportedBalanceMinor(provider, minor, System.currentTimeMillis())
+        val targetMinor = Money.fromZmw(targetBalance)
+        val netMovementMinor = ReconciliationEngine.calculateNetLedgerMovementMinor(database, provider)
+        val neededOpeningMinor = targetMinor - netMovementMinor
+        val now = System.currentTimeMillis()
+
+        accountDao.updateOpeningBalanceMinor(provider, neededOpeningMinor)
+        accountDao.markReconciledMinor(provider, targetMinor, now)
+        discrepancyDao.resolveAllForProvider(
+            provider,
+            "Manually reconciled to ${Money.format(targetMinor)} (opening adjusted to ${Money.format(neededOpeningMinor)})"
+        )
         auditEventDao.insertAuditEvent(
             AuditEvent(
                 eventType = "RECONCILED",
                 recordTable = "accounts",
                 recordId = null,
-                details = "Account $provider manually reconciled to target balance ${Money.format(minor)}"
+                details = "Account $provider reconciled to ${Money.format(targetMinor)} (opening balance set to ${Money.format(neededOpeningMinor)})"
             )
+        )
+    }
+
+    private suspend fun updateReportedBalanceAndAuditIfCurrent(
+        provider: String,
+        reportedBalanceMinor: Long,
+        reference: String?,
+        transactionDate: Long,
+        hasExplicitDate: Boolean
+    ) {
+        val settingKey = "last_explicit_balance_ts_$provider"
+        val lastExplicitTs = appSettingDao.getSetting(settingKey)?.settingValue?.toLongOrNull()
+
+        if (hasExplicitDate && lastExplicitTs != null && transactionDate < lastExplicitTs) {
+            // Historical SMS arrived out of order; preserve newer reported balance and skip stale discrepancy alert
+            return
+        }
+
+        accountDao.updateLastReportedBalanceMinor(provider, reportedBalanceMinor, transactionDate)
+        if (hasExplicitDate) {
+            appSettingDao.setSetting(AppSetting(settingKey, transactionDate.toString()))
+        }
+        ReconciliationEngine.auditBalanceAgainstSms(
+            database,
+            provider,
+            reportedBalanceMinor,
+            reference,
+            transactionDate
         )
     }
 
@@ -155,6 +194,15 @@ class TransactionRepository(private val database: AppDatabase) {
             transactionDao.updateTransaction(updated)
             journalDao.deleteJournalForTransaction(transactionId)
             AccountingEngine.postTransaction(database, updated)
+            if (updated.balanceAfterMinor != null) {
+                updateReportedBalanceAndAuditIfCurrent(
+                    updated.provider,
+                    updated.balanceAfterMinor,
+                    updated.transactionReference,
+                    updated.transactionDate,
+                    hasExplicitDate = false
+                )
+            }
         } else {
             val updated = txn.copy(
                 needsReview = false,
@@ -267,24 +315,32 @@ class TransactionRepository(private val database: AppDatabase) {
         // 2. Parse SMS with specialized parsers
         val parsed: ParsedTransaction? = SmsParsingEngine.parse(sender, body)
         if (parsed == null) {
+            val isNonTxn = SmsMessageClassifier.isNonTransactionalMessage(sender, body)
             smsLogDao.insertLog(
                 SmsLog(
                     messageHash = hash,
                     provider = sender ?: "UNKNOWN",
                     sender = sender ?: "",
-                    processingStatus = "FAILED_PROCESSING",
-                    errorMessage = "Unrecognized SMS format or pattern",
+                    processingStatus = if (isNonTxn) "IGNORED_NON_TXN" else "FAILED_PROCESSING",
+                    errorMessage = if (isNonTxn) "Non-transactional message ignored" else "Unrecognized SMS format or pattern",
                     rawBody = body
                 )
             )
-            return@withContext IngestionResult.Failed("Unrecognized transaction format from SMS")
+            return@withContext IngestionResult.Failed(
+                if (isNonTxn) "Ignored non-transactional message" else "Unrecognized transaction format from SMS"
+            )
         }
 
         // 3. Handle Balance-Only Notifications (Evidence of balance, zero ledger distortion)
         if (parsed.transactionType == "BALANCE_UPDATE") {
             if (parsed.balanceAfterMinor != null) {
-                accountDao.updateLastReportedBalanceMinor(parsed.provider, parsed.balanceAfterMinor, parsed.transactionDate)
-                ReconciliationEngine.auditBalanceAgainstSms(database, parsed.provider, parsed.balanceAfterMinor, null, parsed.transactionDate)
+                updateReportedBalanceAndAuditIfCurrent(
+                    parsed.provider,
+                    parsed.balanceAfterMinor,
+                    parsed.transactionReference,
+                    parsed.transactionDate,
+                    parsed.hasExplicitDate
+                )
             }
             smsLogDao.insertLog(
                 SmsLog(
@@ -364,8 +420,13 @@ class TransactionRepository(private val database: AppDatabase) {
                 transactionDao.updateTransaction(merged)
 
                 if (parsed.balanceAfterMinor != null) {
-                    accountDao.updateLastReportedBalanceMinor(parsed.provider, parsed.balanceAfterMinor, parsed.transactionDate)
-                    ReconciliationEngine.auditBalanceAgainstSms(database, parsed.provider, parsed.balanceAfterMinor, parsed.transactionReference, parsed.transactionDate)
+                    updateReportedBalanceAndAuditIfCurrent(
+                        parsed.provider,
+                        parsed.balanceAfterMinor,
+                        parsed.transactionReference,
+                        parsed.transactionDate,
+                        parsed.hasExplicitDate
+                    )
                 }
 
                 smsLogDao.insertLog(
@@ -537,63 +598,70 @@ class TransactionRepository(private val database: AppDatabase) {
             )
         }
 
-        // Post balanced Double-Entry journal entries
+        // Post balanced Double-Entry journal entries only when confirmed (not REVIEW_NEEDED)
         val finalTxn = transaction.copy(
             id = insertedId,
             isInternalTransfer = isInternal,
             transferGroupId = transferGroupId
         )
-        AccountingEngine.postTransaction(database, finalTxn)
+        if (!parsed.requiresReview) {
+            AccountingEngine.postTransaction(database, finalTxn)
 
-        // Record relationships for Reversals, Loans, Cash withdrawals
-        if (parsed.transactionType == "REVERSAL" && originalTxnId != null) {
-            transactionRelationshipDao.insertRelationship(
-                TransactionRelationship(
-                    relationshipType = "REVERSAL_REFUND",
-                    sourceTransactionId = insertedId,
-                    targetTransactionId = originalTxnId,
-                    matchingEvidence = "Reversal TID ${parsed.originalTransactionReference}",
-                    confidence = 1.0f,
-                    status = "CONFIRMED_AUTO"
+            // Record relationships for Reversals, Loans, Cash withdrawals
+            if (parsed.transactionType == "REVERSAL" && originalTxnId != null) {
+                transactionRelationshipDao.insertRelationship(
+                    TransactionRelationship(
+                        relationshipType = "REVERSAL_REFUND",
+                        sourceTransactionId = insertedId,
+                        targetTransactionId = originalTxnId,
+                        matchingEvidence = "Reversal TID ${parsed.originalTransactionReference}",
+                        confidence = 1.0f,
+                        status = "CONFIRMED_AUTO"
+                    )
                 )
-            )
-        } else if (parsed.transactionType == "CASH_WITHDRAWAL") {
-            transactionRelationshipDao.insertRelationship(
-                TransactionRelationship(
-                    relationshipType = "CASH_WITHDRAWAL_DUAL_ENTRY",
-                    sourceTransactionId = insertedId,
-                    targetTransactionId = null,
-                    matchingEvidence = "Mobile Money to Cash in Hand wallet",
-                    confidence = 1.0f,
-                    status = "CONFIRMED_AUTO"
+            } else if (parsed.transactionType == "CASH_WITHDRAWAL") {
+                transactionRelationshipDao.insertRelationship(
+                    TransactionRelationship(
+                        relationshipType = "CASH_WITHDRAWAL_DUAL_ENTRY",
+                        sourceTransactionId = insertedId,
+                        targetTransactionId = null,
+                        matchingEvidence = "Mobile Money to Cash in Hand wallet",
+                        confidence = 1.0f,
+                        status = "CONFIRMED_AUTO"
+                    )
                 )
-            )
+            }
+
+            // Update provider reported balance & check reconciliation discrepancy
+            if (parsed.balanceAfterMinor != null) {
+                updateReportedBalanceAndAuditIfCurrent(
+                    parsed.provider,
+                    parsed.balanceAfterMinor,
+                    parsed.transactionReference,
+                    parsed.transactionDate,
+                    parsed.hasExplicitDate
+                )
+            }
         }
 
-        // Update provider reported balance & check reconciliation discrepancy
-        if (parsed.balanceAfterMinor != null) {
-            accountDao.updateLastReportedBalanceMinor(parsed.provider, parsed.balanceAfterMinor, parsed.transactionDate)
-            ReconciliationEngine.auditBalanceAgainstSms(database, parsed.provider, parsed.balanceAfterMinor, parsed.transactionReference, parsed.transactionDate)
-        }
-
-        // Log success in sms_processing
+        // Log processing status in sms_processing
         smsLogDao.insertLog(
             SmsLog(
                 messageHash = hash,
                 provider = parsed.provider,
                 sender = sender ?: "",
-                processingStatus = "POSTED",
-                errorMessage = null,
+                processingStatus = if (parsed.requiresReview) "REQUIRES_REVIEW" else "POSTED",
+                errorMessage = parsed.reviewReason,
                 rawBody = body
             )
         )
 
         auditEventDao.insertAuditEvent(
             AuditEvent(
-                eventType = "TRANSACTION_POSTED",
+                eventType = if (parsed.requiresReview) "TRANSACTION_REVIEW_QUEUED" else "TRANSACTION_POSTED",
                 recordTable = "transactions",
                 recordId = insertedId,
-                details = "Posted ${finalTxn.transactionType} for ${Money.format(finalTxn.amountMinor)} (Ref: ${finalTxn.transactionReference ?: "N/A"})"
+                details = "${if (parsed.requiresReview) "Queued for review" else "Posted"} ${finalTxn.transactionType} for ${Money.format(finalTxn.amountMinor)} (Ref: ${finalTxn.transactionReference ?: "N/A"})"
             )
         )
 
@@ -605,8 +673,12 @@ class TransactionRepository(private val database: AppDatabase) {
     }
 
     suspend fun clearAllData() = withContext(Dispatchers.IO) {
+        journalDao.deleteAllJournalLines()
+        journalDao.deleteAllJournalEntries()
+        discrepancyDao.deleteAllDiscrepancies()
         transactionDao.deleteAllTransactions()
         smsLogDao.deleteAllLogs()
+        appSettingDao.clearBalanceTimestamps()
         accountDao.updateOpeningBalanceMinor("AIRTEL", 0L)
         accountDao.updateOpeningBalanceMinor("MTN", 0L)
         accountDao.updateOpeningBalanceMinor("CASH", 0L)

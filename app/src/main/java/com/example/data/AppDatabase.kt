@@ -263,9 +263,9 @@ abstract class AppDatabase : RoomDatabase() {
             val categoryDao = database.categoryDao()
 
             val defaultAccounts = listOf(
-                Account(provider = "AIRTEL", accountName = "Airtel Money Zambia", openingBalance = 0.0),
-                Account(provider = "MTN", accountName = "MTN Mobile Money Zambia", openingBalance = 0.0),
-                Account(provider = "CASH", accountName = "Cash in Hand", openingBalance = 0.0)
+                Account(provider = "AIRTEL", accountCode = "ASSET_AIRTEL", accountName = "Airtel Money Zambia", accountType = "ASSET", openingBalanceMinor = 0L),
+                Account(provider = "MTN", accountCode = "ASSET_MTN", accountName = "MTN Mobile Money Zambia", accountType = "ASSET", openingBalanceMinor = 0L),
+                Account(provider = "CASH", accountCode = "ASSET_CASH", accountName = "Cash in Hand", accountType = "ASSET", openingBalanceMinor = 0L)
             )
             accountDao.insertAccounts(defaultAccounts)
 

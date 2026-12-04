@@ -2,41 +2,36 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -53,23 +48,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.AtmosphericGlassBackground
 import com.example.ui.components.GlassBox
+import com.example.ui.components.ScreenHeader
 import com.example.ui.dialogs.customTextFieldColors
-import com.example.ui.theme.DarkCharcoal
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
-import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.GlassBorderDefault
 import com.example.ui.theme.GlassBorderTop
-import com.example.ui.theme.MutedGrey
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MutedSilver
-import com.example.ui.theme.OffWhite
+import com.example.ui.theme.ObsidianDialogSurface
+import com.example.ui.theme.ObsidianDivider
+import com.example.ui.theme.ObsidianGlassChip
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
 import com.example.ui.theme.SoftWhite
@@ -92,7 +90,8 @@ fun SettingsScreen(
     onExportJson: suspend () -> String,
     onImportJson: suspend (String) -> Boolean,
     onClearAllData: () -> Unit,
-    onRefreshDiagnostics: (() -> Unit)? = null
+    onToggleDashboardGated: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onRefreshDiagnostics: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -100,51 +99,41 @@ fun SettingsScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
     var showAuditLogs by remember { mutableStateOf(false) }
-    var showAuditEvents by remember { mutableStateOf(false) }
 
     val biometricStatus = remember { com.example.security.BiometricHelper.checkBiometricStatus(context) }
-
-    val sdf = SimpleDateFormat("dd MMM, HH:mm:ss", Locale.ENGLISH)
+    val sdf = remember { SimpleDateFormat("dd MMM, HH:mm:ss", Locale.ENGLISH) }
 
     AtmosphericGlassBackground {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("settings_screen"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-            // Title
             item {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("SETTINGS", color = OffWhite, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("& TOOLS", color = ElectricIndigoLight, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                    }
-                    Text("Security, SMS background sync, logs, and data exports", color = MutedGrey, fontSize = 12.sp)
-                }
+                ScreenHeader(
+                    titleLeading = "APP",
+                    titleAccent = "SETTINGS",
+                    subtitle = "App lock, SMS reading, backups & data"
+                )
             }
 
             // Security Glass Card
             item {
-                SettingsGlassCard(title = "Application Security", icon = Icons.Default.Security) {
+                SettingsGlassCard(title = "App Lock & Privacy", icon = Icons.Default.Security) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("App PIN Lock", color = OffWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("App PIN Lock", color = SoftWhite, style = MaterialTheme.typography.titleSmall)
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = if (state.isPinConfigured) "PIN protection is active" else "Require 4-digit PIN on app launch",
                                 color = SubtleGrey,
-                                fontSize = 12.sp
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                         Switch(
@@ -152,77 +141,104 @@ fun SettingsScreen(
                             onCheckedChange = { checked ->
                                 if (checked) onOpenSetPin() else onDisablePin()
                             },
-                            colors = SwitchDefaults.colors(checkedThumbColor = OffWhite, checkedTrackColor = ElectricIndigo)
+                            colors = SwitchDefaults.colors(checkedThumbColor = SoftWhite, checkedTrackColor = ElectricIndigo),
+                            modifier = Modifier.testTag("switch_pin_lock")
                         )
                     }
 
-                    if (state.isPinConfigured) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp), color = ObsidianDivider)
 
-                        // Biometric Unlock Switch
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Biometric Unlock", color = OffWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = when (biometricStatus) {
-                                        com.example.security.BiometricStatus.AVAILABLE -> "Fingerprint & Face Recognition"
-                                        com.example.security.BiometricStatus.NOT_ENROLLED -> "No fingerprints enrolled on device"
-                                        com.example.security.BiometricStatus.NO_HARDWARE -> "Biometric hardware not available"
-                                        com.example.security.BiometricStatus.UNAVAILABLE -> "Biometric sensor unavailable"
-                                    },
-                                    color = SubtleGrey,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            Switch(
-                                checked = state.isBiometricConfigured,
-                                enabled = biometricStatus == com.example.security.BiometricStatus.AVAILABLE,
-                                onCheckedChange = { onToggleBiometrics(it) },
-                                colors = SwitchDefaults.colors(checkedThumbColor = OffWhite, checkedTrackColor = ElectricIndigo)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-                        OutlinedButton(
-                            onClick = onOpenSetPin,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderDefault),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Change Security PIN", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-
-            // SMS Ingestion Card
-            item {
-                SettingsGlassCard(title = "SMS Background Ingestion", icon = Icons.Default.Sms) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Biometric Unlock", color = SoftWhite, style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = if (state.isSmsPermissionGranted) "SMS Permission Active" else "SMS Permission Needed",
+                                text = if (!state.isPinConfigured) "Set PIN first to enable"
+                                else when (biometricStatus) {
+                                    com.example.security.BiometricStatus.AVAILABLE -> "Fingerprint & Face Recognition"
+                                    com.example.security.BiometricStatus.NOT_ENROLLED -> "No fingerprints enrolled on device"
+                                    com.example.security.BiometricStatus.NO_HARDWARE -> "Biometric hardware not available"
+                                    com.example.security.BiometricStatus.UNAVAILABLE -> "Biometric sensor unavailable"
+                                },
+                                color = if (!state.isPinConfigured) RestrainedRed.copy(alpha = 0.85f) else SubtleGrey,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = state.isBiometricConfigured,
+                            enabled = state.isPinConfigured && biometricStatus == com.example.security.BiometricStatus.AVAILABLE,
+                            onCheckedChange = { onToggleBiometrics(it) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = SoftWhite, checkedTrackColor = ElectricIndigo),
+                            modifier = Modifier.testTag("switch_biometric_unlock")
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp), color = ObsidianDivider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Lock Balances & Charts", color = SoftWhite, style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Ask for PIN or fingerprint before showing balances and charts",
+                                color = SubtleGrey,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = state.isDashboardGated,
+                            onCheckedChange = { onToggleDashboardGated(it) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = SoftWhite, checkedTrackColor = ElectricIndigo),
+                            modifier = Modifier.testTag("switch_dashboard_gate")
+                        )
+                    }
+
+                    if (state.isPinConfigured) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = onOpenSetPin,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
+                            border = BorderStroke(1.dp, GlassBorderDefault),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Change PIN", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            // SMS Reading Card
+            item {
+                SettingsGlassCard(title = "Automatic SMS Reading", icon = Icons.Default.Sms) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = if (state.isSmsPermissionGranted) "SMS Reading On" else "Allow SMS Access",
                                 color = if (state.isSmsPermissionGranted) RestrainedGreen else RestrainedRed,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.titleSmall
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = "Captures Airtel Money and MTN MoMo incoming transaction SMS messages automatically.",
+                                text = "Automatically saves incoming Airtel Money & MTN MoMo SMS transactions.",
                                 color = SubtleGrey,
-                                fontSize = 12.sp
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
 
@@ -230,47 +246,51 @@ fun SettingsScreen(
                             Button(
                                 onClick = onRequestSmsPermission,
                                 colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("grant_sms_permission_button")
                             ) {
-                                Text("Grant", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Allow", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         } else {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = RestrainedGreen)
+                            Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = RestrainedGreen)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "• Private & Local: SMS messages are parsed entirely on-device.\n• Operates via Android Telephony.SMS_RECEIVED receiver.\n• For instant background detection, ensure battery optimization is set to 'Unrestricted'.",
-                        color = MutedGrey.copy(alpha = 0.8f),
+                        text = "• Reads Airtel Money & MTN MoMo SMS messages privately on your phone.\n• Keep battery optimization set to Unrestricted for instant alerts.",
+                        color = MutedSilver.copy(alpha = 0.78f),
                         fontSize = 11.sp,
                         lineHeight = 17.sp
                     )
                 }
             }
 
-
-            // SMS Audit Log
+            // Recent SMS History
             item {
-                SettingsGlassCard(title = "SMS Audit Log (${state.smsLogs.size})", icon = Icons.Default.Sms) {
+                SettingsGlassCard(title = "Recent SMS History (${state.smsLogs.size})", icon = Icons.Default.Sms) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (state.smsLogs.isEmpty()) "No processed SMS messages logged." else "View hashes & parsing audit trail",
+                            text = if (state.smsLogs.isEmpty()) "No mobile money SMS messages scanned yet." else "See recently scanned mobile money messages",
                             color = SubtleGrey,
-                            fontSize = 12.sp
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
                         )
                         if (state.smsLogs.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = { showAuditLogs = !showAuditLogs },
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderDefault),
-                                shape = RoundedCornerShape(10.dp)
+                                border = BorderStroke(1.dp, GlassBorderDefault),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 42.dp)
                             ) {
-                                Text(if (showAuditLogs) "Collapse" else "Expand (${state.smsLogs.size})", fontSize = 11.sp)
+                                Text(if (showAuditLogs) "Hide" else "Show (${state.smsLogs.size})", fontSize = 11.sp)
                             }
                         }
                     }
@@ -283,7 +303,7 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0x330E1424))
+                                        .background(ObsidianGlassChip)
                                         .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
                                         .padding(12.dp)
                                 ) {
@@ -301,15 +321,16 @@ fun SettingsScreen(
                                             Text(
                                                 text = sdf.format(Date(log.receivedAt)),
                                                 color = SubtleGrey,
+                                                fontFamily = MonoFontFamily,
                                                 fontSize = 10.sp
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = log.rawBody,
-                                            color = MutedGrey,
+                                            color = MutedSilver,
                                             fontSize = 10.sp,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = MonoFontFamily,
                                             maxLines = 2
                                         )
                                         if (log.errorMessage != null) {
@@ -324,14 +345,13 @@ fun SettingsScreen(
                 }
             }
 
-            // Encrypted Backup & Restore Vault
+            // Backup & Restore
             item {
-                SettingsGlassCard(title = "Encrypted Backup & Restore", icon = Icons.Default.Security) {
+                SettingsGlassCard(title = "Backup & Restore", icon = Icons.Default.Security) {
                     Text(
-                        text = "Protect your financial records with AES-256-GCM encryption, automatic scheduled background backups, and tamper-proof verification.",
+                        text = "Save password-protected backups of your transactions and settings.",
                         color = SubtleGrey,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
+                        style = MaterialTheme.typography.bodySmall
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -343,28 +363,40 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x33121526))
-                                .border(1.dp, GlassBorderDefault, RoundedCornerShape(10.dp))
-                                .padding(8.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianGlassChip)
+                                .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
+                                .padding(10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${state.localBackups.size}", color = OffWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Text("Snapshots", color = SubtleGrey, fontSize = 10.sp)
+                                Text(
+                                    "${state.localBackups.size}",
+                                    color = SoftWhite,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text("Saved Backups", color = SubtleGrey, fontSize = 10.sp)
                             }
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x33121526))
-                                .border(1.dp, GlassBorderDefault, RoundedCornerShape(10.dp))
-                                .padding(8.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianGlassChip)
+                                .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
+                                .padding(10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(state.autoBackupSchedule, color = ElectricIndigoLight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    state.autoBackupSchedule,
+                                    color = ElectricIndigoLight,
+                                    fontFamily = DisplayFontFamily,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 Text("Auto Backup", color = SubtleGrey, fontSize = 10.sp)
                             }
                         }
@@ -374,61 +406,88 @@ fun SettingsScreen(
 
                     Button(
                         onClick = onOpenBackupVault,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("open_backup_vault_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open Backup & Restore Vault", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Open Backup & Restore", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = {
+                                if (state.transactions.isEmpty()) {
+                                    Toast.makeText(context, "No transactions to export yet", Toast.LENGTH_SHORT).show()
+                                    return@OutlinedButton
+                                }
                                 scope.launch {
-                                    val csv = onExportCsv()
-                                    val sendIntent = Intent().apply {
-                                        action = Intent.ACTION_SEND
-                                        putExtra(Intent.EXTRA_TEXT, csv)
-                                        type = "text/csv"
+                                    try {
+                                        val csv = onExportCsv()
+                                        val sendIntent = Intent().apply {
+                                            action = Intent.ACTION_SEND
+                                            putExtra(Intent.EXTRA_TEXT, csv)
+                                            type = "text/csv"
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "Export Echo Money CSV"))
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Unable to open share menu", Toast.LENGTH_SHORT).show()
                                     }
-                                    val shareIntent = Intent.createChooser(sendIntent, "Share Echo Money CSV")
-                                    context.startActivity(shareIntent)
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OffWhite),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderDefault),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 46.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SoftWhite),
+                            border = BorderStroke(1.dp, GlassBorderDefault),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Share CSV", fontSize = 11.sp)
+                            Text("Export CSV", fontSize = 11.sp)
                         }
 
                         OutlinedButton(
                             onClick = {
+                                if (state.transactions.isEmpty()) {
+                                    Toast.makeText(context, "No transactions to export yet", Toast.LENGTH_SHORT).show()
+                                    return@OutlinedButton
+                                }
                                 scope.launch {
-                                    val json = onExportJson()
-                                    val sendIntent = Intent().apply {
-                                        action = Intent.ACTION_SEND
-                                        putExtra(Intent.EXTRA_TEXT, json)
-                                        type = "application/json"
+                                    try {
+                                        val json = onExportJson()
+                                        val sendIntent = Intent().apply {
+                                            action = Intent.ACTION_SEND
+                                            putExtra(Intent.EXTRA_TEXT, json)
+                                            type = "application/json"
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "Export Echo Money Backup"))
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Unable to open share menu", Toast.LENGTH_SHORT).show()
                                     }
-                                    val shareIntent = Intent.createChooser(sendIntent, "Share Echo Money JSON Backup")
-                                    context.startActivity(shareIntent)
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OffWhite),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderDefault),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 46.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SoftWhite),
+                            border = BorderStroke(1.dp, GlassBorderDefault),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Share JSON", fontSize = 11.sp)
+                            Text("Export File", fontSize = 11.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = { showImportDialog = true },
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 46.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
+                            border = BorderStroke(1.dp, GlassBorderDefault),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Restore Text", fontSize = 11.sp)
                         }
                     }
                 }
@@ -436,21 +495,22 @@ fun SettingsScreen(
 
             // Danger Zone
             item {
-                SettingsGlassCard(title = "Data Reset", icon = Icons.Default.DeleteSweep) {
+                SettingsGlassCard(title = "Reset App Data", icon = Icons.Default.DeleteSweep) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Clear All Data", color = RestrainedRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Erase all transactions, SMS audit logs, and reset balances", color = SubtleGrey, fontSize = 11.sp)
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Clear All Data", color = RestrainedRed, style = MaterialTheme.typography.titleSmall)
+                            Text("Delete all transactions, SMS history & reset balances", color = SubtleGrey, fontSize = 11.sp)
                         }
                         Button(
                             onClick = { showClearConfirm = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0x26EF4444)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, RestrainedRed.copy(alpha = 0.5f)),
-                            shape = RoundedCornerShape(10.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = RestrainedRed.copy(alpha = 0.16f)),
+                            border = BorderStroke(1.dp, RestrainedRed.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text("Clear", color = RestrainedRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
@@ -458,35 +518,39 @@ fun SettingsScreen(
                 }
             }
 
-            // App Information Footer
+            // Footer
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("ECHO MONEY v1.0", color = SoftWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text(
+                        "ECHO MONEY v1.0",
+                        color = SoftWhite,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text("Designed for Airtel Money & MTN Mobile Money Zambia", color = MutedSilver, fontSize = 11.sp)
-                    Text("Black Obsidian Glass Edition • Offline-first • Zero cloud trackers", color = SubtleGrey.copy(alpha = 0.7f), fontSize = 10.sp)
+                    Text("Airtel Money & MTN MoMo Zambia • Works offline", color = MutedSilver, fontSize = 11.sp)
                 }
             }
         }
     }
-}
 
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("Erase All Data?", color = OffWhite) },
-            text = { Text("This will permanently remove all stored transactions, SMS logs, and reset account balances.", color = MutedGrey) },
+            title = { Text("Delete All Data?", color = SoftWhite) },
+            text = { Text("This will permanently delete all transactions, SMS history, and wallet balances on this phone.", color = MutedSilver) },
             confirmButton = {
                 Button(
                     onClick = {
                         onClearAllData()
                         showClearConfirm = false
-                        Toast.makeText(context, "All data has been cleared", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RestrainedRed)
                 ) {
@@ -495,20 +559,20 @@ fun SettingsScreen(
             },
             dismissButton = {
                 OutlinedButton(onClick = { showClearConfirm = false }) {
-                    Text("Cancel", color = MutedGrey)
+                    Text("Cancel", color = MutedSilver)
                 }
             },
-            containerColor = Color(0xFF131B2E)
+            containerColor = ObsidianDialogSurface
         )
     }
 
     if (showImportDialog) {
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
-            title = { Text("Import JSON Backup", color = OffWhite) },
+            title = { Text("Restore from Backup Text", color = SoftWhite) },
             text = {
                 Column {
-                    Text("Paste your exported Echo Money JSON backup below:", color = MutedSilver, fontSize = 12.sp)
+                    Text("Paste your exported Echo Money backup text below:", color = MutedSilver, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = importJsonText,
@@ -524,27 +588,32 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (importJsonText.isBlank()) {
+                            Toast.makeText(context, "Please paste your backup text first", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         scope.launch {
                             val success = onImportJson(importJsonText)
-                            showImportDialog = false
                             if (success) {
-                                Toast.makeText(context, "Import successful!", Toast.LENGTH_SHORT).show()
+                                importJsonText = ""
+                                showImportDialog = false
+                                Toast.makeText(context, "Data restored successfully", Toast.LENGTH_SHORT).show()
                             } else {
-                                Toast.makeText(context, "Import failed: Invalid JSON format", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Could not read backup text. Check format and try again.", Toast.LENGTH_LONG).show()
                             }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
                 ) {
-                    Text("Import")
+                    Text("Restore")
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { showImportDialog = false }) {
-                    Text("Cancel", color = MutedGrey)
+                    Text("Cancel", color = MutedSilver)
                 }
             },
-            containerColor = Color(0xFF131B2E)
+            containerColor = ObsidianDialogSurface
         )
     }
 }
@@ -552,7 +621,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsGlassCard(
     title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     content: @Composable () -> Unit
 ) {
     GlassBox(
@@ -562,9 +631,9 @@ private fun SettingsGlassCard(
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = ElectricIndigoLight, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = ElectricIndigoLight, modifier = Modifier.size(19.dp))
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(title, color = OffWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = SoftWhite, style = MaterialTheme.typography.titleMedium)
             }
             Spacer(modifier = Modifier.height(14.dp))
             content()

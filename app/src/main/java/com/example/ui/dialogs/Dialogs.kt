@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,14 +18,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +52,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -63,11 +67,15 @@ import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
 import com.example.ui.theme.GlassBorderBrush
 import com.example.ui.theme.GlassBorderDefault
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.ObsidianDialogSurface
 import com.example.ui.theme.ObsidianGlassCard
+import com.example.ui.theme.ObsidianGlassChip
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
+import com.example.ui.theme.RestrainedYellow
 import com.example.ui.theme.SoftWhite
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -87,7 +95,8 @@ fun TransactionDetailDialog(
     val sdf = SimpleDateFormat("EEEE, dd MMMM yyyy, HH:mm", Locale.ENGLISH)
     var journalLines by remember { mutableStateOf<List<JournalLine>>(emptyList()) }
     var showReversalPrompt by remember { mutableStateOf(false) }
-    var reversalReason by remember { mutableStateOf("Manual correction / Compensating adjustment") }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var reversalReason by remember { mutableStateOf("Manual correction") }
 
     LaunchedEffect(transaction.id) {
         if (loadJournalLines != null) {
@@ -109,7 +118,6 @@ fun TransactionDetailDialog(
                     .padding(20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -137,21 +145,27 @@ fun TransactionDetailDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Amount
-                val isIncome = (transaction.transactionType == "INCOMING_TRANSFER" || transaction.direction == "CREDIT") && !transaction.isInternalTransfer && transaction.transactionType != "LOAN_DISBURSEMENT"
-                val amountColor = if (transaction.status == "REVERSED") MutedSilver else if (transaction.isInternalTransfer) ElectricIndigo else if (isIncome) RestrainedGreen else RestrainedRed
+                val isIncome = (transaction.transactionType == "INCOMING_TRANSFER" || transaction.direction == "CREDIT") &&
+                    !transaction.isInternalTransfer && transaction.transactionType != "LOAN_DISBURSEMENT"
+                val amountColor = when {
+                    transaction.status == "REVERSED" -> MutedSilver
+                    transaction.isInternalTransfer -> ElectricIndigoLight
+                    isIncome -> RestrainedGreen
+                    else -> RestrainedRed
+                }
                 val prefix = if (transaction.isInternalTransfer) "⇄ " else if (isIncome) "+ " else "- "
 
                 Text(
                     text = "$prefix ZMW ${"%,.2f".format(transaction.amount)}",
                     color = amountColor,
+                    fontFamily = MonoFontFamily,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold
                 )
 
                 if (transaction.fee > 0) {
                     Text(
-                        text = "Transaction charge: ZMW ${"%.2f".format(transaction.fee)}",
+                        text = "Fee charged: ZMW ${"%.2f".format(transaction.fee)}",
                         color = MutedSilver,
                         fontSize = 12.sp
                     )
@@ -160,25 +174,37 @@ fun TransactionDetailDialog(
                 if (transaction.status == "REVERSED") {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = transaction.reviewReason ?: "This transaction has been compensated/reversed.",
-                        color = RestrainedRed.copy(alpha = 0.8f),
+                        text = transaction.reviewReason ?: "This transaction has been undone with an adjustment.",
+                        color = RestrainedRed.copy(alpha = 0.85f),
                         fontSize = 11.sp
                     )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Metadata Rows
-                DetailRow("Type", transaction.transactionType.replace("_", " "))
-                DetailRow("Status", transaction.status)
+                val friendlyType = when (transaction.transactionType) {
+                    "INCOMING_TRANSFER" -> "Money Received"
+                    "OUTGOING_TRANSFER" -> "Money Sent"
+                    "MERCHANT_PAYMENT" -> "Merchant / Bill Payment"
+                    "CASH_WITHDRAWAL" -> "Cash Withdrawal"
+                    "CASH_DEPOSIT" -> "Cash Deposit"
+                    "LOAN_DISBURSEMENT" -> "Loan Received"
+                    "LOAN_REPAYMENT" -> "Loan Repayment"
+                    "REVERSAL" -> "Reversal / Refund"
+                    else -> transaction.transactionType.replace("_", " ").lowercase()
+                        .replaceFirstChar { it.uppercase() }
+                }
+
+                DetailRow("Type", friendlyType)
+                DetailRow("Status", transaction.status.lowercase().replaceFirstChar { it.uppercase() })
                 DetailRow("Category", transaction.categoryName)
-                transaction.recipient?.let { DetailRow("Recipient / To", it) }
-                transaction.sender?.let { DetailRow("Sender / From", it) }
-                transaction.description?.let { DetailRow("Description", it) }
+                transaction.recipient?.let { DetailRow("Sent To", it) }
+                transaction.sender?.let { DetailRow("Received From", it) }
+                transaction.description?.let { DetailRow("Notes", it) }
                 DetailRow("Date & Time", sdf.format(Date(transaction.transactionDate)))
 
                 transaction.balanceAfter?.let {
-                    DetailRow("Reported Balance After", "ZMW ${"%,.2f".format(it)}")
+                    DetailRow("Balance After", "ZMW ${"%,.2f".format(it)}")
                 }
 
                 if (!transaction.transactionReference.isNullOrBlank()) {
@@ -189,21 +215,21 @@ fun TransactionDetailDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("Transaction Ref (TID)", color = MutedSilver, fontSize = 11.sp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Reference ID", color = MutedSilver, fontSize = 11.sp)
                             Text(
                                 transaction.transactionReference,
                                 color = SoftWhite,
                                 fontSize = 13.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = MonoFontFamily,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         IconButton(onClick = {
                             clipboardManager.setText(AnnotatedString(transaction.transactionReference))
-                            Toast.makeText(context, "Copied reference to clipboard", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Reference ID copied", Toast.LENGTH_SHORT).show()
                         }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = ElectricIndigo, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy reference", tint = ElectricIndigoLight, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -219,23 +245,22 @@ fun TransactionDetailDialog(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "Linked Internal Account Transfer: Excluded from income and expense totals to prevent artificial inflation.",
+                            text = "Wallet Transfer: Moved between your own wallets, so it is excluded from income and spending totals.",
                             color = SoftWhite,
                             fontSize = 11.sp
                         )
                     }
                 }
 
-                // Double-Entry Journal Breakdown
                 if (journalLines.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("Double-Entry Ledger Lines", color = ElectricIndigoLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Account Breakdown", color = ElectricIndigoLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0x22121526))
+                            .background(ObsidianGlassChip)
                             .border(BorderStroke(1.dp, GlassBorderDefault), RoundedCornerShape(12.dp))
                             .padding(10.dp)
                     ) {
@@ -247,27 +272,27 @@ fun TransactionDetailDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(line.accountCode, color = SoftWhite, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                                        Text(line.accountCode, color = SoftWhite, fontSize = 11.sp, fontFamily = MonoFontFamily, fontWeight = FontWeight.SemiBold)
                                         line.description?.let {
                                             Text(it, color = MutedSilver, fontSize = 10.sp)
                                         }
                                     }
                                     if (line.debitMinor > 0) {
                                         Text(
-                                            "Dr ZMW ${"%.2f".format(Money.toZmw(line.debitMinor))}",
+                                            "+ ZMW ${"%.2f".format(Money.toZmw(line.debitMinor))}",
                                             color = RestrainedGreen,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace
+                                            fontFamily = MonoFontFamily
                                         )
                                     }
                                     if (line.creditMinor > 0) {
                                         Text(
-                                            "Cr ZMW ${"%.2f".format(Money.toZmw(line.creditMinor))}",
+                                            "- ZMW ${"%.2f".format(Money.toZmw(line.creditMinor))}",
                                             color = ElectricIndigoLight,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace
+                                            fontFamily = MonoFontFamily
                                         )
                                     }
                                 }
@@ -276,10 +301,9 @@ fun TransactionDetailDialog(
                     }
                 }
 
-                // Raw SMS Card
                 if (!transaction.rawSms.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("Original SMS Confirmation", color = MutedSilver, fontSize = 11.sp)
+                    Text("Original SMS Message", color = MutedSilver, fontSize = 11.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
@@ -293,27 +317,25 @@ fun TransactionDetailDialog(
                             text = transaction.rawSms,
                             color = MutedSilver,
                             fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = MonoFontFamily
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Action Buttons
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Compensating Reversal Button
                     if (onReverseTransaction != null && transaction.status != "REVERSED" && transaction.transactionType != "REVERSAL") {
                         OutlinedButton(
                             onClick = { showReversalPrompt = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF59E0B)),
-                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RestrainedYellow),
+                            border = BorderStroke(1.dp, RestrainedYellow.copy(alpha = 0.6f)),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Post Compensating Reversal", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Undo Transaction", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -326,26 +348,24 @@ fun TransactionDetailDialog(
                                 onToggleInternalTransfer(transaction.id)
                                 onDismiss()
                             },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigo),
-                            border = BorderStroke(1.dp, ElectricIndigo),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
+                            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.6f)),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (transaction.isInternalTransfer) "Unmark Internal" else "Mark Internal", fontSize = 11.sp)
+                            Text(if (transaction.isInternalTransfer) "Unmark Transfer" else "Mark as Transfer", fontSize = 11.sp)
                         }
 
                         OutlinedButton(
-                            onClick = {
-                                onDelete(transaction.id)
-                                onDismiss()
-                            },
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = RestrainedRed),
-                            border = BorderStroke(1.dp, RestrainedRed),
+                            border = BorderStroke(1.dp, RestrainedRed.copy(alpha = 0.7f)),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Delete, contentDescription = "Delete transaction", modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -353,14 +373,46 @@ fun TransactionDetailDialog(
         }
     }
 
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Transaction?", color = SoftWhite) },
+            text = {
+                Text(
+                    "Remove this entry permanently? Your calculated wallet balance will adjust automatically.",
+                    color = MutedSilver,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(transaction.id)
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RestrainedRed)
+                ) {
+                    Text("Delete", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = MutedSilver)
+                }
+            },
+            containerColor = ObsidianDialogSurface
+        )
+    }
+
     if (showReversalPrompt && onReverseTransaction != null) {
         AlertDialog(
             onDismissRequest = { showReversalPrompt = false },
-            title = { Text("Compensating Reversal", color = SoftWhite) },
+            title = { Text("Undo Transaction", color = SoftWhite) },
             text = {
                 Column {
                     Text(
-                        "In compliance with financial accounting standards, ECHO MONEY will not silently delete records. It will post an explicit compensating reversal journal entry to balance the ledger.",
+                        "Instead of erasing history, Echo Money will add an opposite adjustment entry so your wallet balances remain accurate.",
                         color = MutedSilver,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -369,7 +421,7 @@ fun TransactionDetailDialog(
                     OutlinedTextField(
                         value = reversalReason,
                         onValueChange = { reversalReason = it },
-                        label = { Text("Reversal Reason") },
+                        label = { Text("Reason (Optional)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = customTextFieldColors()
@@ -379,13 +431,13 @@ fun TransactionDetailDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        onReverseTransaction(transaction.id, reversalReason)
+                        onReverseTransaction(transaction.id, reversalReason.ifBlank { "Manual correction" })
                         showReversalPrompt = false
                         onDismiss()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
+                    colors = ButtonDefaults.buttonColors(containerColor = RestrainedYellow)
                 ) {
-                    Text("Confirm Reversal", color = AbsoluteBlack, fontWeight = FontWeight.Bold)
+                    Text("Undo & Record", color = AbsoluteBlack, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -393,7 +445,7 @@ fun TransactionDetailDialog(
                     Text("Cancel", color = MutedSilver)
                 }
             },
-            containerColor = Color(0xFF131B2E)
+            containerColor = ObsidianDialogSurface
         )
     }
 }
@@ -417,6 +469,7 @@ fun AddManualTransactionDialog(
     var recipientText by remember { mutableStateOf("") }
     var categoryText by remember { mutableStateOf("General") }
     var descText by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -432,26 +485,30 @@ fun AddManualTransactionDialog(
                     .padding(20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                Text("Record Manual Transaction", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Add Transaction", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text("Provider", color = MutedSilver, fontSize = 12.sp)
+                Text("Wallet", color = MutedSilver, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("AIRTEL", "MTN", "CASH").forEach { p ->
-                        FilterChipItem(label = p, isSelected = provider == p, onClick = { provider = p })
+                    listOf("AIRTEL" to "Airtel", "MTN" to "MTN", "CASH" to "Cash").forEach { (code, label) ->
+                        FilterChipItem(label = label, isSelected = provider == code, onClick = { provider = code })
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("Type", color = MutedSilver, fontSize = 12.sp)
+                Text("Transaction Type", color = MutedSilver, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("INCOME", "EXPENSE", "CASH_WITHDRAWAL").forEach { t ->
+                    listOf(
+                        "INCOME" to "Money In",
+                        "EXPENSE" to "Money Out",
+                        "CASH_WITHDRAWAL" to "Cash Out"
+                    ).forEach { (code, label) ->
                         FilterChipItem(
-                            label = if (t == "CASH_WITHDRAWAL") "Withdrawal" else t.lowercase().replaceFirstChar { it.uppercase() },
-                            isSelected = type == t,
-                            onClick = { type = t }
+                            label = label,
+                            isSelected = type == code,
+                            onClick = { type = code }
                         )
                     }
                 }
@@ -459,8 +516,12 @@ fun AddManualTransactionDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = it },
+                    onValueChange = {
+                        amountText = it
+                        errorMessage = null
+                    },
                     label = { Text("Amount (ZMW)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
@@ -470,7 +531,7 @@ fun AddManualTransactionDialog(
                 OutlinedTextField(
                     value = recipientText,
                     onValueChange = { recipientText = it },
-                    label = { Text(if (type == "INCOME") "Sender" else "Recipient / Merchant") },
+                    label = { Text(if (type == "INCOME") "Received From" else "Paid To / Shop") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
@@ -490,11 +551,16 @@ fun AddManualTransactionDialog(
                 OutlinedTextField(
                     value = descText,
                     onValueChange = { descText = it },
-                    label = { Text("Notes / Description") },
+                    label = { Text("Notes (Optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
+
+                if (errorMessage != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(errorMessage!!, color = RestrainedRed, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
 
                 Spacer(modifier = Modifier.height(18.dp))
                 Row(
@@ -503,15 +569,18 @@ fun AddManualTransactionDialog(
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
-                        border = BorderStroke(1.dp, GlassBorderDefault)
+                        border = BorderStroke(1.dp, GlassBorderDefault),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("Cancel", color = MutedSilver)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            val amt = amountText.toDoubleOrNull() ?: 0.0
-                            if (amt > 0) {
+                            val amt = amountText.trim().toDoubleOrNull()
+                            if (amt == null || amt <= 0.0) {
+                                errorMessage = "Please enter an amount greater than 0."
+                            } else {
                                 val txn = Transaction(
                                     provider = provider,
                                     transactionType = type,
@@ -526,9 +595,10 @@ fun AddManualTransactionDialog(
                                 onDismiss()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("Save Transaction", color = Color.White)
+                        Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -547,6 +617,7 @@ fun ReconcileDialog(
 ) {
     var openingInput by remember { mutableStateOf("") }
     var targetInput by remember { mutableStateOf(if (currentReported > 0) "%.2f".format(currentReported) else "") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -562,74 +633,91 @@ fun ReconcileDialog(
                     .padding(20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                Text("Reconcile $provider Account", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Update $provider Balance", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Current Calculated: ZMW ${"%,.2f".format(currentCalculated)}\nLast Reported by SMS: ZMW ${"%,.2f".format(currentReported)}",
+                    text = "Calculated Balance: ZMW ${"%,.2f".format(currentCalculated)}\nLatest SMS Balance: ZMW ${"%,.2f".format(currentReported)}",
                     color = MutedSilver,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
-                Text("Option 1: Set Opening Balance", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Use when first setting up your account before SMS history.", color = MutedSilver, fontSize = 11.sp)
+                Text("Option 1: Set Starting Balance", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Enter the balance you had before you started using this app.", color = MutedSilver, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = openingInput,
-                    onValueChange = { openingInput = it },
-                    label = { Text("Opening Balance (ZMW)") },
+                    onValueChange = {
+                        openingInput = it
+                        errorMessage = null
+                    },
+                    label = { Text("Starting Balance (ZMW)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Button(
                     onClick = {
-                        val bal = openingInput.toDoubleOrNull()
-                        if (bal != null) {
+                        val bal = openingInput.trim().toDoubleOrNull()
+                        if (bal == null || bal < 0.0) {
+                            errorMessage = "Please enter a valid starting balance."
+                        } else {
                             onSaveOpeningBalance(bal)
                             onDismiss()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
                 ) {
-                    Text("Update Opening Balance")
+                    Text("Save Starting Balance", fontWeight = FontWeight.Bold)
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
-                Text("Option 2: Reconcile to Balance", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Update reported baseline to eliminate discrepancy.", color = MutedSilver, fontSize = 11.sp)
+                Text("Option 2: Match Your Real Balance", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Enter the exact balance currently in your wallet to fix any mismatch.", color = MutedSilver, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = targetInput,
-                    onValueChange = { targetInput = it },
-                    label = { Text("Target Balance (ZMW)") },
+                    onValueChange = {
+                        targetInput = it
+                        errorMessage = null
+                    },
+                    label = { Text("Current Wallet Balance (ZMW)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        val bal = targetInput.toDoubleOrNull()
-                        if (bal != null) {
+                        val bal = targetInput.trim().toDoubleOrNull()
+                        if (bal == null || bal < 0.0) {
+                            errorMessage = "Please enter a valid current balance."
+                        } else {
                             onReconcile(bal)
                             onDismiss()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = RestrainedGreen),
                     border = BorderStroke(1.dp, RestrainedGreen)
                 ) {
-                    Text("Reconcile Balance")
+                    Text("Match Current Balance", fontWeight = FontWeight.Bold)
+                }
+
+                if (errorMessage != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(errorMessage!!, color = RestrainedRed, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedButton(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                     border = BorderStroke(1.dp, GlassBorderDefault)
                 ) {
                     Text("Close", color = MutedSilver)
@@ -646,7 +734,7 @@ fun SmsTestLabDialog(
     onRunFixture: ((com.example.ui.viewmodel.TestFixture) -> Unit)? = null,
     onSimulateCustom: (String, String) -> Unit
 ) {
-    var selectedTab by remember { mutableStateOf(0) } // 0: Master Fixtures, 1: Custom SMS
+    var selectedTab by remember { mutableStateOf(0) }
     var customSender by remember { mutableStateOf("AirtelMoney") }
     var customBody by remember { mutableStateOf("") }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -671,8 +759,8 @@ fun SmsTestLabDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("SMS Parser Test Lab", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("18 Real Zambian Scenarios", color = ElectricIndigoLight, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("SMS Test Simulator", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("18 Real Zambian SMS Examples", color = ElectricIndigoLight, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = MutedSilver)
@@ -681,11 +769,10 @@ fun SmsTestLabDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Run all 18 fixtures button
                 Button(
                     onClick = {
                         onRunAllFixtures()
-                        testResult = "Executed all 18 Master Zambian SMS fixtures! Verified deduplication, double-entry ledger & balances."
+                        testResult = "Ran all 18 sample SMS messages and updated balances."
                     },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
@@ -693,7 +780,7 @@ fun SmsTestLabDialog(
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Run All 18 Master Fixtures", fontWeight = FontWeight.Bold)
+                    Text("Run All 18 Sample Messages", fontWeight = FontWeight.Bold)
                 }
 
                 if (testResult != null) {
@@ -712,18 +799,17 @@ fun SmsTestLabDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Tabs: Fixtures vs Custom
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChipItem(
-                        label = "Fixtures (${fixtures.size})",
+                        label = "Samples (${fixtures.size})",
                         isSelected = selectedTab == 0,
                         onClick = { selectedTab = 0 }
                     )
                     FilterChipItem(
-                        label = "Custom SMS Simulator",
+                        label = "Paste Custom SMS",
                         isSelected = selectedTab == 1,
                         onClick = { selectedTab = 1 }
                     )
@@ -738,7 +824,7 @@ fun SmsTestLabDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0x22121526))
+                                    .background(ObsidianGlassChip)
                                     .border(BorderStroke(1.dp, GlassBorderDefault), RoundedCornerShape(12.dp))
                                     .padding(10.dp)
                             ) {
@@ -770,7 +856,7 @@ fun SmsTestLabDialog(
                                                 } else {
                                                     onSimulateCustom(fixture.sender, fixture.body)
                                                 }
-                                                testResult = "Processed fixture #${fixture.id}: ${fixture.title}"
+                                                testResult = "Tested: ${fixture.title}"
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0x337775FF)),
                                             border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.5f)),
@@ -796,7 +882,7 @@ fun SmsTestLabDialog(
                     }
                 } else {
                     Column {
-                        Text("Simulate Custom SMS Message", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Test a Custom SMS Message", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -809,7 +895,7 @@ fun SmsTestLabDialog(
                         OutlinedTextField(
                             value = customBody,
                             onValueChange = { customBody = it },
-                            placeholder = { Text("Paste raw confirmation SMS text here...", color = MutedSilver, fontSize = 12.sp) },
+                            placeholder = { Text("Paste mobile money SMS text here...", color = MutedSilver, fontSize = 12.sp) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(120.dp),
@@ -821,7 +907,9 @@ fun SmsTestLabDialog(
                             onClick = {
                                 if (customBody.isNotBlank()) {
                                     onSimulateCustom(customSender, customBody)
-                                    testResult = "Processed custom SMS message."
+                                    testResult = "Message tested and saved."
+                                } else {
+                                    testResult = "Please paste an SMS message first."
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -829,7 +917,7 @@ fun SmsTestLabDialog(
                             border = BorderStroke(1.dp, GlassBorderDefault),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Parse & Ingest SMS", color = SoftWhite)
+                            Text("Test & Save SMS", color = SoftWhite)
                         }
                     }
                 }
@@ -856,15 +944,22 @@ fun SetPinDialog(
             color = ObsidianBlack
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
-                Text("Set 4-Digit Security PIN", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Set 4-Digit PIN", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Protect your financial records from unauthorized access.", color = MutedSilver, fontSize = 12.sp)
+                Text("Protect your app with a 4-digit passcode.", color = MutedSilver, fontSize = 12.sp)
 
                 Spacer(modifier = Modifier.height(16.dp))
                 OutlinedTextField(
                     value = pin,
-                    onValueChange = { if (it.length <= 4 && it.all { char -> char.isDigit() }) pin = it },
-                    label = { Text("4-digit PIN") },
+                    onValueChange = {
+                        if (it.length <= 4 && it.all { char -> char.isDigit() }) {
+                            pin = it
+                            errorText = null
+                        }
+                    },
+                    label = { Text("Enter 4-digit PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
@@ -873,23 +968,31 @@ fun SetPinDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = confirmPin,
-                    onValueChange = { if (it.length <= 4 && it.all { char -> char.isDigit() }) confirmPin = it },
+                    onValueChange = {
+                        if (it.length <= 4 && it.all { char -> char.isDigit() }) {
+                            confirmPin = it
+                            errorText = null
+                        }
+                    },
                     label = { Text("Confirm PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
 
                 if (errorText != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(errorText!!, color = RestrainedRed, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(errorText!!, color = RestrainedRed, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     OutlinedButton(
                         onClick = onDismiss,
-                        border = BorderStroke(1.dp, GlassBorderDefault)
+                        border = BorderStroke(1.dp, GlassBorderDefault),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("Cancel", color = MutedSilver)
                     }
@@ -897,17 +1000,18 @@ fun SetPinDialog(
                     Button(
                         onClick = {
                             if (pin.length != 4) {
-                                errorText = "PIN must be exactly 4 digits"
+                                errorText = "PIN must be 4 digits."
                             } else if (pin != confirmPin) {
-                                errorText = "PINs do not match"
+                                errorText = "PINs do not match."
                             } else {
                                 onSavePin(pin)
                                 onDismiss()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("Save PIN", color = Color.White)
+                        Text("Save PIN", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -923,6 +1027,6 @@ fun customTextFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = Color(0x220B0B0E),
     focusedBorderColor = ElectricIndigo,
     unfocusedBorderColor = GlassBorderDefault,
-    focusedLabelColor = ElectricIndigo,
+    focusedLabelColor = ElectricIndigoLight,
     unfocusedLabelColor = MutedSilver
 )

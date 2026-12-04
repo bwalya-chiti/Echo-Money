@@ -151,4 +151,68 @@ class DoubleEntryAccountingTest {
         assertEquals(-500L, disc.calculatedBalanceMinor)
         assertEquals(-590L, disc.discrepancyMinor)
     }
+
+    @Test
+    fun testReversal_OffsetsExpenseAndPreservesExactWalletBalance() = runBlocking {
+        repository.updateOpeningBalance("MTN", 138.26)
+
+        val transferSms = "Yello. You have transferred ZMW 80.00 to Mulenga Kaunda (0966445566). Fee: ZMW 2.00. Your new balance: 56.26 ZMW. Financial Transaction ID: 10979102834."
+        val reversalSms = "Yello. Reversal of ZMW 80.00 for transaction 10979102834 has been completed. Your new balance: 136.26 ZMW. Financial Transaction ID: 10979981240."
+
+        repository.processIncomingSms("MTNMoMo", transferSms)
+        repository.processIncomingSms("MTNMoMo", reversalSms)
+
+        val mtnBalance = ReconciliationEngine.calculateRunningBalance(db, "MTN")
+        assertEquals(13626L, mtnBalance)
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepancies().isEmpty())
+
+        val statement = ReportingEngine.generateDailyStatement(db, System.currentTimeMillis())
+        assertEquals(0L, statement.actualExpenditureMinor)
+        assertEquals(200L, statement.feesMinor)
+        assertEquals(-200L, statement.netExternalCashFlowMinor)
+        assertEquals(-200L, statement.netAccountMovementMinor)
+    }
+
+    @Test
+    fun testCashDeposit_DebitsWalletAndCreditsCashAsset() = runBlocking {
+        repository.updateOpeningBalance("AIRTEL", 50.90)
+        repository.updateOpeningBalance("CASH", 300.00)
+
+        val depositSms = "Cash deposit of ZMW 200.00 by Agent LUSAKA CENTRAL BOOTH on 2026-11-02 10:00:00. TID: MP261102.1000.C44910. New balance: ZMW 250.90"
+        repository.processIncomingSms("AirtelMoney", depositSms)
+
+        assertEquals(25090L, ReconciliationEngine.calculateRunningBalance(db, "AIRTEL"))
+        assertEquals(10000L, ReconciliationEngine.calculateRunningBalance(db, "CASH"))
+    }
+
+    @Test
+    fun testOutOfOrderHistoricalSms_DoesNotOverwriteNewerReportedBalance() = runBlocking {
+        val newerSms = "Dear Customer, your Airtel Money account balance is ZMW 250.90 as at 02/11/2026 12:00:00. Thank you."
+        val olderSms = "PAID ZMW 5.00 to SOCHESCARE AIRTEL Charge ZMW 0.00, TID MP261101.0843.A95608. Bal ZMW 0.90 Date: 01-November-2026"
+
+        repository.processIncomingSms("AirtelMoney", newerSms)
+        repository.processIncomingSms("AirtelMoney", olderSms)
+
+        val airtel = repository.getAccounts().find { it.provider == "AIRTEL" }
+        assertEquals(25090L, airtel?.lastReportedBalanceMinor)
+    }
+
+    @Test
+    fun testReconcileAccount_AdjustsOpeningAndResolvesDiscrepanciesForCashAndMoMo() = runBlocking {
+        val withdrawSms = "You have withdrawn 40.00 ZMW from your mobile money account at on 2026-11-01 11:50:00. Your new balance:143.26 ZMW. Financial Transaction Id: 10978934053."
+        repository.processIncomingSms("MTNMoMo", withdrawSms)
+
+        // MTN has -40.00 movement, SMS says 143.26 -> discrepancy exists initially
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepancies().isNotEmpty())
+
+        repository.reconcileAccount("MTN", 143.26)
+        assertEquals(14326L, ReconciliationEngine.calculateRunningBalance(db, "MTN"))
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isEmpty())
+
+        // Cash has +40.00 movement from withdrawal; reconcile CASH to 100.00 -> opening should become 60.00
+        repository.reconcileAccount("CASH", 100.00)
+        assertEquals(10000L, ReconciliationEngine.calculateRunningBalance(db, "CASH"))
+        val cashAcc = repository.getAccounts().find { it.provider == "CASH" }
+        assertEquals(6000L, cashAcc?.openingBalanceMinor)
+    }
 }

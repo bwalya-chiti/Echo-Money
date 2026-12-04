@@ -19,6 +19,7 @@ data class ParsedTransaction(
     val originalTransactionReference: String? = null,
     val balanceAfterMinor: Long? = null,
     val transactionDate: Long = System.currentTimeMillis(),
+    val hasExplicitDate: Boolean = false,
     val rawSms: String,
     val confidence: Float = 1.0f,
     val isPotentialInternalTransfer: Boolean = false,

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,12 +11,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,27 +38,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.ui.components.AtmosphericGlassBackground
 import com.example.ui.components.GlassBox
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
-import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.GlassBorderDefault
 import com.example.ui.theme.GlassBorderTop
-import com.example.ui.theme.MutedGrey
-import com.example.ui.theme.OffWhite
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.MutedSilver
+import com.example.ui.theme.ObsidianGlassCardElevated
+import com.example.ui.theme.ObsidianGlassChip
 import com.example.ui.theme.RestrainedRed
-import com.example.ui.theme.SubtleGrey
+import com.example.ui.theme.SoftWhite
 
 @Composable
 fun PinLockScreen(
@@ -59,6 +68,7 @@ fun PinLockScreen(
     onUnlockAttempt: (String) -> Boolean,
     onBiometricUnlockRequest: (() -> Unit)? = null
 ) {
+    val haptics = LocalHapticFeedback.current
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
 
@@ -70,12 +80,14 @@ fun PinLockScreen(
 
     fun addDigit(d: String) {
         if (pin.length < 4) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             val newPin = pin + d
             pin = newPin
             error = false
             if (newPin.length == 4) {
                 val success = onUnlockAttempt(newPin)
                 if (!success) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     error = true
                     pin = ""
                 }
@@ -85,6 +97,7 @@ fun PinLockScreen(
 
     fun removeDigit() {
         if (pin.isNotEmpty()) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             pin = pin.dropLast(1)
             error = false
         }
@@ -94,13 +107,15 @@ fun PinLockScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(20.dp)
+                .testTag("pin_lock_screen"),
             contentAlignment = Alignment.Center
         ) {
             GlassBox(
-                modifier = Modifier.fillMaxWidth(0.92f),
+                modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
                 shape = RoundedCornerShape(28.dp),
-                borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.4f)))
+                borderBrush = Brush.verticalGradient(listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.45f)))
             ) {
                 Column(
                     modifier = Modifier.padding(vertical = 32.dp, horizontal = 20.dp),
@@ -109,62 +124,71 @@ fun PinLockScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(76.dp)
+                            .size(64.dp)
                             .clip(CircleShape)
-                            .background(Color(0x337775FF))
-                            .border(androidx.compose.foundation.BorderStroke(1.dp, Brush.linearGradient(listOf(com.example.ui.theme.ElectricIndigo, com.example.ui.theme.ObsidianHighlight))), CircleShape),
+                            .background(ElectricIndigo.copy(alpha = 0.16f))
+                            .border(1.dp, ElectricIndigo.copy(alpha = 0.45f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.echo_money_icon_1793380992762),
-                            contentDescription = "Echo Money Emblem",
-                            modifier = Modifier
-                                .size(70.dp)
-                                .clip(CircleShape)
-                                .alpha(0.90f),
-                            contentScale = ContentScale.Crop
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Locked",
+                            tint = ElectricIndigoLight,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("ECHO", color = com.example.ui.theme.SoftWhite, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("MONEY", color = com.example.ui.theme.ElectricIndigo, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+                        Text("ECHO", color = SoftWhite, fontFamily = DisplayFontFamily, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("MONEY", color = ElectricIndigoLight, fontFamily = DisplayFontFamily, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text("Enter your 4-digit PIN to unlock", color = com.example.ui.theme.MutedSilver, fontSize = 13.sp)
+                    Text("Enter your 4-digit PIN to unlock", color = MutedSilver, style = MaterialTheme.typography.bodySmall)
 
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(modifier = Modifier.height(26.dp))
 
-                    // Luminous PIN Dots
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // Animated PIN Dots
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         for (i in 0 until 4) {
                             val filled = i < pin.length
+                            val dotScale by animateFloatAsState(
+                                targetValue = if (filled) 1.22f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "pin_dot_$i"
+                            )
                             Box(
                                 modifier = Modifier
                                     .size(16.dp)
+                                    .scale(dotScale)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (filled) Brush.linearGradient(listOf(com.example.ui.theme.ElectricIndigo, com.example.ui.theme.ObsidianHighlight))
-                                        else Brush.linearGradient(listOf(Color(0x33121218), Color(0x220B0B0E)))
+                                    .background(if (filled) ElectricIndigoLight else ObsidianGlassChip)
+                                    .border(
+                                        1.5.dp,
+                                        when {
+                                            error -> RestrainedRed
+                                            filled -> ElectricIndigo
+                                            else -> GlassBorderDefault
+                                        },
+                                        CircleShape
                                     )
-                                    .border(1.dp, if (error) RestrainedRed else GlassBorderDefault, CircleShape)
                             )
                         }
                     }
 
-                    if (error) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text("Incorrect PIN. Please try again.", color = RestrainedRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    } else {
-                        Spacer(modifier = Modifier.height(30.dp))
-                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (error) "Wrong PIN. Please try again." else " ",
+                        color = RestrainedRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    // Keypad Grid
+                    // Obsidian Keypad Grid
                     val keys = listOf(
                         listOf("1", "2", "3"),
                         listOf("4", "5", "6"),
@@ -175,57 +199,71 @@ fun PinLockScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         keys.forEach { row ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(0.85f),
+                                modifier = Modifier.fillMaxWidth(0.86f),
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
                                 row.forEach { key ->
-                                    if (key == "BIO") {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0x337775FF))
-                                                .border(1.dp, Brush.linearGradient(listOf(ElectricIndigo, GlassBorderDefault)), CircleShape)
-                                                .clickable { onBiometricUnlockRequest?.invoke() },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Fingerprint,
-                                                contentDescription = "Biometric Unlock",
-                                                tint = ElectricIndigoLight,
-                                                modifier = Modifier.size(28.dp)
-                                            )
+                                    when (key) {
+                                        "BIO" -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(66.dp)
+                                                    .clip(CircleShape)
+                                                    .background(ElectricIndigo.copy(alpha = 0.2f))
+                                                    .border(1.dp, ElectricIndigo.copy(alpha = 0.5f), CircleShape)
+                                                    .clickable { onBiometricUnlockRequest?.invoke() }
+                                                    .testTag("pin_biometric_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Fingerprint,
+                                                    contentDescription = "Biometric Unlock",
+                                                    tint = ElectricIndigoLight,
+                                                    modifier = Modifier.size(28.dp)
+                                                )
+                                            }
                                         }
-                                    } else if (key.isEmpty()) {
-                                        Box(modifier = Modifier.size(64.dp))
-                                    } else if (key == "DEL") {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0x331E293B))
-                                                .border(1.dp, GlassBorderDefault, CircleShape)
-                                                .clickable { removeDigit() },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.Backspace,
-                                                contentDescription = "Delete",
-                                                tint = MutedGrey,
-                                                modifier = Modifier.size(22.dp)
-                                            )
+                                        "" -> {
+                                            Box(modifier = Modifier.size(66.dp))
                                         }
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0x4D1E2942))
-                                                .border(1.dp, GlassBorderDefault, CircleShape)
-                                                .clickable { addDigit(key) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(key, color = OffWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                        "DEL" -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(66.dp)
+                                                    .clip(CircleShape)
+                                                    .background(ObsidianGlassChip)
+                                                    .border(1.dp, GlassBorderDefault, CircleShape)
+                                                    .clickable { removeDigit() }
+                                                    .testTag("pin_delete_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.AutoMirrored.Filled.Backspace,
+                                                    contentDescription = "Delete digit",
+                                                    tint = MutedSilver,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(66.dp)
+                                                    .clip(CircleShape)
+                                                    .background(ObsidianGlassCardElevated)
+                                                    .border(1.dp, GlassBorderDefault, CircleShape)
+                                                    .clickable { addDigit(key) }
+                                                    .testTag("pin_digit_$key"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = key,
+                                                    color = SoftWhite,
+                                                    fontFamily = MonoFontFamily,
+                                                    fontSize = 22.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }
                                 }

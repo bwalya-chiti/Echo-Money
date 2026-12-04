@@ -92,6 +92,8 @@ import com.example.ui.theme.GlassBorderTop
 import com.example.ui.theme.MutedGrey
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.OffWhite
+import com.example.ui.theme.ObsidianDialogSurface
+import com.example.ui.theme.ObsidianGlassChip
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
 import com.example.ui.theme.RestrainedYellow
@@ -184,9 +186,9 @@ fun BackupRestoreScreen(
                         IconButton(
                             onClick = onBack,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x26FFFFFF))
+                                .background(ObsidianGlassChip)
                                 .border(1.dp, GlassBorderDefault, CircleShape)
                         ) {
                             Icon(
@@ -199,7 +201,7 @@ fun BackupRestoreScreen(
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "BACKUP & RESTORE",
+                                    "BACKUP &",
                                     color = OffWhite,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Black,
@@ -207,7 +209,7 @@ fun BackupRestoreScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    "VAULT",
+                                    "RESTORE",
                                     color = ElectricIndigoLight,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Black,
@@ -215,7 +217,7 @@ fun BackupRestoreScreen(
                                 )
                             }
                             Text(
-                                "AES-256-GCM encrypted, zero-leak financial snapshots",
+                                "Password-protected offline backups",
                                 color = MutedGrey,
                                 fontSize = 11.sp
                             )
@@ -255,14 +257,14 @@ fun BackupRestoreScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
-                                            "ENCRYPTION ACTIVE",
+                                            "PASSWORD PROTECTED",
                                             color = RestrainedGreen,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Black,
                                             letterSpacing = 1.sp
                                         )
                                         Text(
-                                            "AES-256-GCM + PBKDF2",
+                                            "Strong Device Encryption",
                                             color = OffWhite,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
@@ -277,7 +279,7 @@ fun BackupRestoreScreen(
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
                                     Text(
-                                        "100% OFFLINE",
+                                        "OFFLINE",
                                         color = RestrainedGreen,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
@@ -293,7 +295,7 @@ fun BackupRestoreScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 VaultStatBox(
-                                    label = "Protected TXNs",
+                                    label = "Saved Items",
                                     value = "${state.transactions.size}",
                                     modifier = Modifier.weight(1f)
                                 )
@@ -303,7 +305,7 @@ fun BackupRestoreScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 VaultStatBox(
-                                    label = "Vault Snapshots",
+                                    label = "Saved Backups",
                                     value = "${state.localBackups.size}",
                                     modifier = Modifier.weight(1f)
                                 )
@@ -312,7 +314,7 @@ fun BackupRestoreScreen(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             Text(
-                                text = "Backups (.echomoney) contain your complete ledger, accounts, categories, and settings encrypted with your secret password. Without your password, files are mathematically unreadable.",
+                                text = "Backups (.echomoney) save all your transactions, wallets, categories, and settings protected by your password. Without this password, nobody can open the file.",
                                 color = SubtleGrey,
                                 fontSize = 11.sp,
                                 lineHeight = 16.sp
@@ -337,7 +339,7 @@ fun BackupRestoreScreen(
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                "Create Encrypted Backup (.echomoney)",
+                                "Create Backup (.echomoney)",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -357,7 +359,7 @@ fun BackupRestoreScreen(
                             Icon(Icons.Default.FileOpen, contentDescription = null, tint = ElectricIndigoLight, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                "Restore / Import from File",
+                                "Restore from Backup File",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -377,7 +379,7 @@ fun BackupRestoreScreen(
                                 Icon(Icons.Default.AccessTime, contentDescription = null, tint = ElectricIndigoLight, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    "Automated Background Backups",
+                                    "Automatic Backups",
                                     color = OffWhite,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold
@@ -385,7 +387,7 @@ fun BackupRestoreScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                "Android WorkManager automatically writes encrypted snapshots and rotates the 5 most recent copies without interrupting app usage.",
+                                "Echo Money automatically saves encrypted backups in the background and keeps your 5 most recent copies.",
                                 color = SubtleGrey,
                                 fontSize = 11.sp
                             )
@@ -442,7 +444,7 @@ fun BackupRestoreScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "LOCAL VAULT SNAPSHOTS (${state.localBackups.size})",
+                            "SAVED BACKUPS (${state.localBackups.size})",
                             color = MutedSilver,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -467,7 +469,7 @@ fun BackupRestoreScreen(
                                 Icon(Icons.Default.Storage, contentDescription = null, tint = SubtleGrey, modifier = Modifier.size(36.dp))
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text("No local backups created yet", color = MutedSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Create your first encrypted snapshot above", color = SubtleGrey, fontSize = 11.sp)
+                                Text("Tap Create Backup above to save your first copy", color = SubtleGrey, fontSize = 11.sp)
                             }
                         }
                     }
@@ -480,18 +482,22 @@ fun BackupRestoreScreen(
                                 showPasswordForRestoreDialog = true
                             },
                             onShare = {
-                                val file = File(backup.filePath)
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    file
-                                )
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/octet-stream"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                try {
+                                    val file = File(backup.filePath)
+                                    val uri = FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        file
+                                    )
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/octet-stream"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share Echo Money Backup"))
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Unable to share backup file", Toast.LENGTH_SHORT).show()
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, "Share Echo Money Backup"))
                             },
                             onDelete = { deleteConfirmPath = backup.filePath }
                         )
@@ -511,7 +517,7 @@ fun BackupRestoreScreen(
                         CircularProgressIndicator(color = ElectricIndigoLight, modifier = Modifier.size(48.dp))
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = state.backupProgressMessage ?: "Processing encrypted vault...",
+                            text = state.backupProgressMessage ?: "Working on your backup...",
                             color = OffWhite,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
@@ -610,8 +616,8 @@ fun BackupRestoreScreen(
         val path = deleteConfirmPath!!
         AlertDialog(
             onDismissRequest = { deleteConfirmPath = null },
-            title = { Text("Delete Backup Snapshot?", color = OffWhite) },
-            text = { Text("Are you sure you want to permanently delete this encrypted backup file from your device?", color = MutedSilver, fontSize = 13.sp) },
+            title = { Text("Delete Backup?", color = OffWhite) },
+            text = { Text("Are you sure you want to delete this backup file from your phone?", color = MutedSilver, fontSize = 13.sp) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -620,7 +626,7 @@ fun BackupRestoreScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RestrainedRed)
                 ) {
-                    Text("Delete Permanently")
+                    Text("Delete")
                 }
             },
             dismissButton = {
@@ -628,7 +634,7 @@ fun BackupRestoreScreen(
                     Text("Cancel", color = MutedSilver)
                 }
             },
-            containerColor = Color(0xFF10131E)
+            containerColor = ObsidianDialogSurface
         )
     }
 }
@@ -685,7 +691,7 @@ private fun LocalBackupItemCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        if (backup.isAuto) "AUTO SNAPSHOT" else "MANUAL BACKUP",
+                        if (backup.isAuto) "AUTO BACKUP" else "MANUAL BACKUP",
                         color = if (backup.isAuto) ElectricIndigoLight else RestrainedGreen,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
@@ -784,13 +790,13 @@ fun CreateBackupDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Key, contentDescription = null, tint = ElectricIndigoLight)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Encrypt Backup Vault", color = OffWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Create Backup Password", color = OffWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Set a password to protect your financial records with AES-256-GCM encryption.",
+                    "Choose a password to protect your backup file.",
                     color = MutedSilver,
                     fontSize = 12.sp
                 )
@@ -807,7 +813,7 @@ fun CreateBackupDialog(
                         IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
                             Icon(
                                 if (isPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = null,
+                                contentDescription = if (isPasswordVisible) "Hide password" else "Show password",
                                 tint = SubtleGrey
                             )
                         }
@@ -841,7 +847,7 @@ fun CreateBackupDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (password.length >= 8) "Strong Key" else if (password.length >= 5) "Moderate Key" else "Short Key",
+                            text = if (password.length >= 8) "Strong Password" else if (password.length >= 5) "Okay Password" else "Too Short",
                             color = strengthColor,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -861,7 +867,7 @@ fun CreateBackupDialog(
                         Icon(Icons.Default.Warning, contentDescription = null, tint = RestrainedRed, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "CRITICAL: If you forget this password, your backup CANNOT be recovered or restored by anyone.",
+                            text = "Important: If you forget this password, your backup cannot be opened or recovered.",
                             color = RestrainedRed,
                             fontSize = 10.sp,
                             lineHeight = 14.sp
@@ -870,7 +876,7 @@ fun CreateBackupDialog(
                 }
 
                 if (errorMessage != null) {
-                    Text(errorMessage!!, color = RestrainedRed, fontSize = 11.sp)
+                    Text(errorMessage!!, color = RestrainedRed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         },
@@ -889,7 +895,7 @@ fun CreateBackupDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Save to Local Vault")
+                    Text("Save on This Phone")
                 }
 
                 OutlinedButton(
@@ -905,7 +911,7 @@ fun CreateBackupDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight)
                 ) {
-                    Text("Export via File Picker (SAF)")
+                    Text("Save to Phone / Drive")
                 }
             }
         },
@@ -914,7 +920,7 @@ fun CreateBackupDialog(
                 Text("Cancel", color = MutedSilver)
             }
         },
-        containerColor = Color(0xFF10131E)
+        containerColor = ObsidianDialogSurface
     )
 }
 
@@ -925,6 +931,7 @@ fun RestorePasswordDialog(
 ) {
     var password by remember { mutableStateOf("") }
     var isPasswordVisible by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -938,21 +945,24 @@ fun RestorePasswordDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Enter the encryption passphrase used when creating this .echomoney backup.",
+                    "Enter the password you used when creating this backup.",
                     color = MutedSilver,
                     fontSize = 12.sp
                 )
 
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        errorMessage = null
+                    },
                     label = { Text("Password", color = SubtleGrey) },
                     visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
                             Icon(
                                 if (isPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = null,
+                                contentDescription = if (isPasswordVisible) "Hide password" else "Show password",
                                 tint = SubtleGrey
                             )
                         }
@@ -961,15 +971,24 @@ fun RestorePasswordDialog(
                     colors = customTextFieldColors(),
                     singleLine = true
                 )
+
+                if (errorMessage != null) {
+                    Text(errorMessage!!, color = RestrainedRed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onInspect(password) },
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
-                enabled = password.isNotBlank()
+                onClick = {
+                    if (password.isBlank()) {
+                        errorMessage = "Please enter your backup password"
+                    } else {
+                        onInspect(password)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
             ) {
-                Text("Decrypt & Inspect")
+                Text("Check Backup")
             }
         },
         dismissButton = {
@@ -977,7 +996,7 @@ fun RestorePasswordDialog(
                 Text("Cancel", color = MutedSilver)
             }
         },
-        containerColor = Color(0xFF10131E)
+        containerColor = ObsidianDialogSurface
     )
 }
 
@@ -998,7 +1017,7 @@ fun PreRestoreInspectionDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = RestrainedGreen)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Verify & Confirm Restore", color = OffWhite, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("Backup Details", color = OffWhite, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -1044,7 +1063,7 @@ fun PreRestoreInspectionDialog(
                     }
                 }
 
-                Text("Choose Restoration Mode:", color = OffWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Choose How to Restore:", color = OffWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
 
                 // Mode 1: Full Replace
                 Box(
@@ -1063,8 +1082,8 @@ fun PreRestoreInspectionDialog(
                             colors = RadioButtonDefaults.colors(selectedColor = ElectricIndigoLight)
                         )
                         Column {
-                            Text("Full Restore (Clean Replace)", color = OffWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("Replaces active database completely. A pre-restore safety snapshot is created automatically for rollback protection.", color = SubtleGrey, fontSize = 10.sp)
+                            Text("Replace All Current Data", color = OffWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Replaces everything currently in the app. A safety copy of your current data is saved first.", color = SubtleGrey, fontSize = 10.sp)
                         }
                     }
                 }
@@ -1086,8 +1105,8 @@ fun PreRestoreInspectionDialog(
                             colors = RadioButtonDefaults.colors(selectedColor = ElectricIndigoLight)
                         )
                         Column {
-                            Text("Selective Merge", color = OffWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("Appends non-duplicate transactions while preserving your current accounts and recent messages.", color = SubtleGrey, fontSize = 10.sp)
+                            Text("Add Missing Items Only", color = OffWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Keeps your current wallets and recent activity, and only adds missing items from the backup.", color = SubtleGrey, fontSize = 10.sp)
                         }
                     }
                 }
@@ -1098,7 +1117,7 @@ fun PreRestoreInspectionDialog(
                 onClick = onConfirmRestore,
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo)
             ) {
-                Text("Confirm & Restore")
+                Text("Restore Now")
             }
         },
         dismissButton = {
@@ -1106,6 +1125,6 @@ fun PreRestoreInspectionDialog(
                 Text("Cancel", color = MutedSilver)
             }
         },
-        containerColor = Color(0xFF10131E)
+        containerColor = ObsidianDialogSurface
     )
 }
