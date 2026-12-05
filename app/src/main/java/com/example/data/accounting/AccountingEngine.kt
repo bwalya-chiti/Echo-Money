@@ -22,12 +22,14 @@ object AccountingEngine {
     const val EQUITY_RECONCILIATION = "EQUITY_RECONCILIATION"
 
     const val INC_TRANSFERS = "INC_TRANSFERS"
+    const val INC_CASH_DEPOSIT = "INC_CASH_DEPOSIT"
     const val INC_SALARY = "INC_SALARY"
     const val INC_BUSINESS = "INC_BUSINESS"
     const val INC_OTHER = "INC_OTHER"
 
     const val EXP_MERCHANT = "EXP_MERCHANT"
     const val EXP_P2P = "EXP_P2P"
+    const val EXP_WITHDRAWAL = "EXP_WITHDRAWAL"
     const val EXP_AIRTIME = "EXP_AIRTIME"
     const val EXP_DATA = "EXP_DATA"
     const val EXP_UTILITIES = "EXP_UTILITIES"
@@ -49,6 +51,7 @@ object AccountingEngine {
     private fun getExpenseAccountCode(categoryName: String): String {
         val lower = categoryName.lowercase()
         return when {
+            lower.contains("withdraw") || lower.contains("cash out") -> EXP_WITHDRAWAL
             lower.contains("data") || lower.contains("bundle") || lower.contains("internet") -> EXP_DATA
             lower.contains("airtime") -> EXP_AIRTIME
             lower.contains("merchant") -> EXP_MERCHANT
@@ -62,6 +65,7 @@ object AccountingEngine {
     private fun getIncomeAccountCode(categoryName: String): String {
         val lower = categoryName.lowercase()
         return when {
+            lower.contains("deposit") -> INC_CASH_DEPOSIT
             lower.contains("salary") || lower.contains("wage") -> INC_SALARY
             lower.contains("business") || lower.contains("sales") -> INC_BUSINESS
             else -> INC_TRANSFERS
@@ -73,9 +77,7 @@ object AccountingEngine {
      * Enforces the fundamental invariant: Total Debits == Total Credits.
      */
     suspend fun postTransaction(database: AppDatabase, transaction: Transaction): JournalEntry? {
-        if (transaction.status == "FAILED" ||
-            transaction.status == "REVIEW_NEEDED" ||
-            transaction.status == "REJECTED" ||
+        if ((transaction.status != "SUCCESSFUL" && transaction.status != "REVERSED") ||
             transaction.direction == "NONE" ||
             transaction.amountMinor <= 0L
         ) {
@@ -87,10 +89,9 @@ object AccountingEngine {
         val accountDao = database.accountDao()
         val auditEventDao = database.auditEventDao()
 
-        // Ensure wallet accounts exist
+        // Ensure mobile money wallet accounts exist
         ensureAccountExists(accountDao, ASSET_AIRTEL, "Airtel Money Zambia", "ASSET")
         ensureAccountExists(accountDao, ASSET_MTN, "MTN Mobile Money Zambia", "ASSET")
-        ensureAccountExists(accountDao, ASSET_CASH, "Cash in Hand", "ASSET")
 
         val walletAccountCode = getWalletAccountCode(transaction.provider)
         val walletAccount = accountDao.getAccountByCode(walletAccountCode)
@@ -139,17 +140,17 @@ object AccountingEngine {
             }
 
             "CASH_WITHDRAWAL" -> {
-                // Physical Cash Received: Debit Cash in Hand asset, Credit Mobile Money wallet asset.
-                // It is NOT recognized as consumption until spent!
-                val cashAccount = ensureAccountExists(accountDao, ASSET_CASH, "Cash in Hand", "ASSET")
-                lines.add(JournalLine(journalEntryId = entryId, accountId = cashAccount.id, accountCode = ASSET_CASH, debitMinor = transaction.amountMinor, creditMinor = 0L, description = "Cash received into physical wallet"))
+                // Money withdrawn from mobile money is treated as spent immediately (no Cash in Hand tracking).
+                val withdrawalExpAccount = ensureAccountExists(accountDao, EXP_WITHDRAWAL, "Cash Withdrawal", "EXPENSE")
+                lines.add(JournalLine(journalEntryId = entryId, accountId = withdrawalExpAccount.id, accountCode = EXP_WITHDRAWAL, debitMinor = transaction.amountMinor, creditMinor = 0L, description = "Cash withdrawal spent immediately"))
                 lines.add(JournalLine(journalEntryId = entryId, accountId = walletAccount.id, accountCode = walletAccountCode, debitMinor = 0L, creditMinor = transaction.amountMinor, description = "Mobile money wallet withdrawal"))
             }
 
             "CASH_DEPOSIT" -> {
-                val cashAccount = ensureAccountExists(accountDao, ASSET_CASH, "Cash in Hand", "ASSET")
+                // Cash deposited at an agent adds funds into the tracked mobile money wallet.
+                val depositIncomeAccount = ensureAccountExists(accountDao, INC_CASH_DEPOSIT, "Cash Deposit", "INCOME")
                 lines.add(JournalLine(journalEntryId = entryId, accountId = walletAccount.id, accountCode = walletAccountCode, debitMinor = transaction.amountMinor, creditMinor = 0L, description = "Mobile money wallet deposit"))
-                lines.add(JournalLine(journalEntryId = entryId, accountId = cashAccount.id, accountCode = ASSET_CASH, debitMinor = 0L, creditMinor = transaction.amountMinor, description = "Cash deposited from physical wallet"))
+                lines.add(JournalLine(journalEntryId = entryId, accountId = depositIncomeAccount.id, accountCode = INC_CASH_DEPOSIT, debitMinor = 0L, creditMinor = transaction.amountMinor, description = "Cash deposited into mobile money"))
             }
 
             "LOAN_DISBURSEMENT" -> {

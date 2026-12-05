@@ -491,7 +491,7 @@ fun AddManualTransactionDialog(
                 Text("Wallet", color = MutedSilver, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("AIRTEL" to "Airtel", "MTN" to "MTN", "CASH" to "Cash").forEach { (code, label) ->
+                    listOf("AIRTEL" to "Airtel", "MTN" to "MTN").forEach { (code, label) ->
                         FilterChipItem(label = label, isSelected = provider == code, onClick = { provider = code })
                     }
                 }
@@ -581,11 +581,18 @@ fun AddManualTransactionDialog(
                             if (amt == null || amt <= 0.0) {
                                 errorMessage = "Please enter an amount greater than 0."
                             } else {
+                                val resolvedType = when (type) {
+                                    "INCOME" -> "INCOMING_TRANSFER"
+                                    "EXPENSE" -> "OUTGOING_TRANSFER"
+                                    else -> type
+                                }
+                                val resolvedDirection = if (type == "INCOME") "CREDIT" else "DEBIT"
                                 val txn = Transaction(
                                     provider = provider,
-                                    transactionType = type,
+                                    transactionType = resolvedType,
+                                    direction = resolvedDirection,
                                     amount = amt,
-                                    categoryName = categoryText.ifBlank { "General" },
+                                    categoryName = categoryText.ifBlank { if (type == "CASH_WITHDRAWAL") "Cash Withdrawal" else "General" },
                                     recipient = if (type != "INCOME") recipientText.ifBlank { null } else null,
                                     sender = if (type == "INCOME") recipientText.ifBlank { null } else null,
                                     description = descText.ifBlank { null },
@@ -606,18 +613,41 @@ fun AddManualTransactionDialog(
     }
 }
 
+private fun parseAmountInput(raw: String): Double? {
+    val cleaned = raw
+        .replace(",", "")
+        .replace("ZMW", "", ignoreCase = true)
+        .replace("K", "", ignoreCase = true)
+        .trim()
+    return cleaned.toDoubleOrNull()
+}
+
 @Composable
 fun ReconcileDialog(
     provider: String,
+    currentOpeningBalance: Double,
     currentReported: Double,
     currentCalculated: Double,
+    hasReportedSmsBalance: Boolean = true,
     onDismiss: () -> Unit,
     onSaveOpeningBalance: (Double) -> Unit,
     onReconcile: (Double) -> Unit
 ) {
-    var openingInput by remember { mutableStateOf("") }
-    var targetInput by remember { mutableStateOf(if (currentReported > 0) "%.2f".format(currentReported) else "") }
+    val netTransactions = currentCalculated - currentOpeningBalance
+    var openingInput by remember(provider, currentOpeningBalance) {
+        mutableStateOf(if (currentOpeningBalance != 0.0) "%.2f".format(currentOpeningBalance) else "")
+    }
+    var targetInput by remember(provider, currentReported, currentCalculated, hasReportedSmsBalance) {
+        when {
+            hasReportedSmsBalance -> mutableStateOf("%.2f".format(currentReported))
+            currentCalculated != 0.0 -> mutableStateOf("%.2f".format(currentCalculated))
+            else -> mutableStateOf("")
+        }
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val parsedOpeningPreview = parseAmountInput(openingInput)
+    val parsedTargetPreview = parseAmountInput(targetInput)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -634,17 +664,34 @@ fun ReconcileDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text("Update $provider Balance", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Calculated Balance: ZMW ${"%,.2f".format(currentCalculated)}\nLatest SMS Balance: ZMW ${"%,.2f".format(currentReported)}",
-                    color = MutedSilver,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Clear Balance Formula Card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianGlassChip)
+                        .border(BorderStroke(1.dp, GlassBorderDefault), RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BalanceSummaryLine("Starting Balance", currentOpeningBalance)
+                        BalanceSummaryLine(
+                            label = "Recorded Net (In - Out)",
+                            amount = netTransactions,
+                            signed = true
+                        )
+                        BalanceSummaryLine("Calculated Current", currentCalculated, highlight = true)
+                        if (hasReportedSmsBalance) {
+                            BalanceSummaryLine("Latest SMS Balance", currentReported)
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
                 Text("Option 1: Set Starting Balance", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Enter the balance you had before you started using this app.", color = MutedSilver, fontSize = 11.sp)
+                Text("Balance before your first recorded transaction in the app.", color = MutedSilver, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = openingInput,
@@ -658,11 +705,20 @@ fun ReconcileDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
+                if (parsedOpeningPreview != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Current Balance will be: ZMW ${"%,.2f".format(parsedOpeningPreview + netTransactions)}",
+                        color = ElectricIndigoLight,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
                     onClick = {
-                        val bal = openingInput.trim().toDoubleOrNull()
-                        if (bal == null || bal < 0.0) {
+                        val bal = parseAmountInput(openingInput)
+                        if (bal == null) {
                             errorMessage = "Please enter a valid starting balance."
                         } else {
                             onSaveOpeningBalance(bal)
@@ -676,8 +732,8 @@ fun ReconcileDialog(
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
-                Text("Option 2: Match Your Real Balance", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Enter the exact balance currently in your wallet to fix any mismatch.", color = MutedSilver, fontSize = 11.sp)
+                Text("Option 2: Enter Your Current Balance", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Sets your starting balance automatically so Current & Calculated match exactly.", color = MutedSilver, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = targetInput,
@@ -691,10 +747,20 @@ fun ReconcileDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
+                if (parsedTargetPreview != null) {
+                    val impliedOpening = parsedTargetPreview - netTransactions
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Starting Balance will adjust to: ZMW ${"%,.2f".format(impliedOpening)}",
+                        color = if (impliedOpening < 0) RestrainedYellow else RestrainedGreen,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        val bal = targetInput.trim().toDoubleOrNull()
+                        val bal = parseAmountInput(targetInput)
                         if (bal == null || bal < 0.0) {
                             errorMessage = "Please enter a valid current balance."
                         } else {
@@ -724,6 +790,45 @@ fun ReconcileDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BalanceSummaryLine(
+    label: String,
+    amount: Double,
+    signed: Boolean = false,
+    highlight: Boolean = false
+) {
+    val formatted = when {
+        signed && amount > 0 -> "+ ZMW ${"%,.2f".format(amount)}"
+        signed && amount < 0 -> "- ZMW ${"%,.2f".format(kotlin.math.abs(amount))}"
+        amount < 0 -> "- ZMW ${"%,.2f".format(kotlin.math.abs(amount))}"
+        else -> "ZMW ${"%,.2f".format(amount)}"
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = if (highlight) SoftWhite else MutedSilver,
+            fontSize = 11.sp,
+            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal
+        )
+        Text(
+            text = formatted,
+            color = when {
+                highlight -> ElectricIndigoLight
+                signed && amount > 0 -> RestrainedGreen
+                signed && amount < 0 -> RestrainedRed
+                else -> SoftWhite
+            },
+            fontFamily = MonoFontFamily,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

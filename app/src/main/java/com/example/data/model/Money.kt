@@ -29,6 +29,7 @@ object Money {
     fun parseToMinor(raw: String?): Long {
         if (raw.isNullOrBlank()) return 0L
         val cleaned = raw.replace("ZMW", "", ignoreCase = true)
+            .replace("ZMK", "", ignoreCase = true)
             .replace("K", "", ignoreCase = true)
             .replace(",", "")
             .trim()

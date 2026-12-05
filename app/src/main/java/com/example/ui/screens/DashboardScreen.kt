@@ -102,7 +102,8 @@ fun DashboardScreen(
     onSelectTransaction: (Transaction) -> Unit,
     onNavigateToTransactions: () -> Unit,
     onOpenReviewCentre: () -> Unit = {},
-    onOpenDailyStatement: () -> Unit = {}
+    onOpenDailyStatement: () -> Unit = {},
+    onOpenSpendingBreakdown: () -> Unit = {}
 ) {
     val sdf = SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH)
     val reviewCount = state.reviewItems.size + state.discrepancies.size
@@ -143,7 +144,7 @@ fun DashboardScreen(
                             )
                         }
                         Text(
-                            text = "Track Airtel Money, MTN MoMo & Cash",
+                            text = "Track Airtel Money & MTN MoMo",
                             color = MutedSilver,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -276,11 +277,10 @@ fun DashboardScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            // Proportional Liquidity Share Bar
+                            // Proportional Mobile Money Share Bar
                             val aBal = state.metrics.airtelCalculatedBalance.coerceAtLeast(0.0)
                             val mBal = state.metrics.mtnCalculatedBalance.coerceAtLeast(0.0)
-                            val cBal = state.metrics.cashCalculatedBalance.coerceAtLeast(0.0)
-                            val totalPositive = (aBal + mBal + cBal)
+                            val totalPositive = (aBal + mBal)
 
                             if (totalPositive > 0.0) {
                                 Spacer(modifier = Modifier.height(14.dp))
@@ -304,12 +304,6 @@ fun DashboardScreen(
                                             .fillMaxSize()
                                             .background(MtnYellow)
                                     )
-                                    if (cBal > 0) Box(
-                                        modifier = Modifier
-                                            .weight((cBal / totalPositive).toFloat())
-                                            .fillMaxSize()
-                                            .background(CashTeal)
-                                    )
                                 }
                             }
 
@@ -318,30 +312,26 @@ fun DashboardScreen(
                             // Interactive Carrier Balance Pills
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 ProviderGlassMiniCard(
-                                    provider = "Airtel",
+                                    provider = "Airtel Money",
                                     amount = state.metrics.airtelCalculatedBalance,
+                                    reportedSmsBalance = if (state.metrics.hasAirtelReportedBalance) state.metrics.airtelReportedBalance else null,
+                                    isMatched = abs(state.metrics.airtelReconciliationDiff) < 0.01,
                                     color = AirtelRed,
                                     hideAmount = isBalancesHidden,
                                     onClick = { onOpenReconcile("AIRTEL") },
                                     modifier = Modifier.weight(1f)
                                 )
                                 ProviderGlassMiniCard(
-                                    provider = "MTN",
+                                    provider = "MTN MoMo",
                                     amount = state.metrics.mtnCalculatedBalance,
+                                    reportedSmsBalance = if (state.metrics.hasMtnReportedBalance) state.metrics.mtnReportedBalance else null,
+                                    isMatched = abs(state.metrics.mtnReconciliationDiff) < 0.01,
                                     color = MtnYellow,
                                     hideAmount = isBalancesHidden,
                                     onClick = { onOpenReconcile("MTN") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ProviderGlassMiniCard(
-                                    provider = "Cash",
-                                    amount = state.metrics.cashCalculatedBalance,
-                                    color = CashTeal,
-                                    hideAmount = isBalancesHidden,
-                                    onClick = { onOpenReconcile("CASH") },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -525,13 +515,43 @@ fun DashboardScreen(
             // Period Selector
             item {
                 Column {
-                    Text(
-                        text = "PERIOD OVERVIEW",
-                        color = MutedSilver,
-                        style = MaterialTheme.typography.labelMedium,
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PERIOD OVERVIEW",
+                            color = MutedSilver,
+                            style = MaterialTheme.typography.labelMedium,
+                            letterSpacing = 1.sp
+                        )
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenSpendingBreakdown)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("dashboard_open_bar_chart"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Spending Bar Chart",
+                                color = ElectricIndigoLight,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = ElectricIndigoLight,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -574,7 +594,7 @@ fun DashboardScreen(
                             title = "Money Out",
                             amount = state.metrics.periodExpenses,
                             isPositive = false,
-                            subtitle = "Purchases & bills",
+                            subtitle = "Payments, bills & cash out",
                             hideAmount = isBalancesHidden,
                             modifier = Modifier.weight(1f)
                         )
@@ -595,7 +615,7 @@ fun DashboardScreen(
                             title = "Cash Withdrawn",
                             amount = state.metrics.periodWithdrawals,
                             isPositive = null,
-                            subtitle = "Moved to cash wallet",
+                            subtitle = "Spent at withdrawal",
                             hideAmount = isBalancesHidden,
                             modifier = Modifier.weight(1f)
                         )
@@ -728,6 +748,8 @@ fun DashboardScreen(
 private fun ProviderGlassMiniCard(
     provider: String,
     amount: Double,
+    reportedSmsBalance: Double?,
+    isMatched: Boolean,
     color: Color,
     hideAmount: Boolean,
     onClick: () -> Unit,
@@ -771,6 +793,19 @@ private fun ProviderGlassMiniCard(
             softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
+        if (reportedSmsBalance != null) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (hideAmount) "SMS: K ••••" else "SMS: K ${"%,.2f".format(reportedSmsBalance)}",
+                color = if (isMatched) RestrainedGreen.copy(alpha = 0.85f) else RestrainedYellow,
+                fontFamily = MonoFontFamily,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

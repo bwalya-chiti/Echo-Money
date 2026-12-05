@@ -45,7 +45,6 @@ import com.example.ui.components.GlassBox
 import com.example.ui.components.ProviderBadge
 import com.example.ui.components.ScreenHeader
 import com.example.ui.theme.AirtelRed
-import com.example.ui.theme.CashTeal
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
@@ -94,8 +93,7 @@ fun AccountsScreen(
             item {
                 val aBal = state.metrics.airtelCalculatedBalance.coerceAtLeast(0.0)
                 val mBal = state.metrics.mtnCalculatedBalance.coerceAtLeast(0.0)
-                val cBal = state.metrics.cashCalculatedBalance.coerceAtLeast(0.0)
-                val sum = (aBal + mBal + cBal).coerceAtLeast(1.0)
+                val sum = (aBal + mBal).coerceAtLeast(1.0)
 
                 GlassBox(
                     modifier = Modifier.fillMaxWidth(),
@@ -110,7 +108,7 @@ fun AccountsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "TOTAL ACROSS WALLETS",
+                                text = "TOTAL MOBILE MONEY",
                                 color = MutedSilver,
                                 style = MaterialTheme.typography.labelMedium,
                                 letterSpacing = 1.sp
@@ -134,16 +132,14 @@ fun AccountsScreen(
                         ) {
                             if (aBal > 0) Box(modifier = Modifier.weight((aBal / sum).toFloat()).fillMaxSize().background(AirtelRed))
                             if (mBal > 0) Box(modifier = Modifier.weight((mBal / sum).toFloat()).fillMaxSize().background(MtnYellow))
-                            if (cBal > 0) Box(modifier = Modifier.weight((cBal / sum).toFloat()).fillMaxSize().background(CashTeal))
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            AllocationShareDot("Airtel", (aBal / sum * 100).toInt(), AirtelRed)
-                            AllocationShareDot("MTN", (mBal / sum * 100).toInt(), MtnYellow)
-                            AllocationShareDot("Cash", (cBal / sum * 100).toInt(), CashTeal)
+                            AllocationShareDot("Airtel Money", (aBal / sum * 100).toInt(), AirtelRed)
+                            AllocationShareDot("MTN MoMo", (mBal / sum * 100).toInt(), MtnYellow)
                         }
                     }
                 }
@@ -159,6 +155,7 @@ fun AccountsScreen(
                     openingBalance = airtelAcc?.openingBalance ?: 0.0,
                     reportedBalance = state.metrics.airtelReportedBalance,
                     calculatedBalance = state.metrics.airtelCalculatedBalance,
+                    hasReportedSms = airtelAcc?.lastReportedBalanceMinor != null,
                     lastUpdate = airtelAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
                     hideAmount = isBalancesHidden,
                     onReconcile = { onOpenReconcile("AIRTEL") }
@@ -175,26 +172,10 @@ fun AccountsScreen(
                     openingBalance = mtnAcc?.openingBalance ?: 0.0,
                     reportedBalance = state.metrics.mtnReportedBalance,
                     calculatedBalance = state.metrics.mtnCalculatedBalance,
+                    hasReportedSms = mtnAcc?.lastReportedBalanceMinor != null,
                     lastUpdate = mtnAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
                     hideAmount = isBalancesHidden,
                     onReconcile = { onOpenReconcile("MTN") }
-                )
-            }
-
-            // Cash Account Glass Card
-            item {
-                val cashAcc = state.accounts.find { it.provider == "CASH" }
-                AccountGlassReconciliationCard(
-                    provider = "CASH",
-                    accountName = "Cash Wallet",
-                    brandColor = CashTeal,
-                    openingBalance = cashAcc?.openingBalance ?: 0.0,
-                    reportedBalance = state.metrics.cashCalculatedBalance,
-                    calculatedBalance = state.metrics.cashCalculatedBalance,
-                    lastUpdate = null,
-                    isCash = true,
-                    hideAmount = isBalancesHidden,
-                    onReconcile = { onOpenReconcile("CASH") }
                 )
             }
 
@@ -258,13 +239,14 @@ private fun AccountGlassReconciliationCard(
     openingBalance: Double,
     reportedBalance: Double,
     calculatedBalance: Double,
+    hasReportedSms: Boolean,
     lastUpdate: String?,
-    isCash: Boolean = false,
     hideAmount: Boolean = false,
     onReconcile: () -> Unit
 ) {
     val diff = reportedBalance - calculatedBalance
-    val isBalanced = abs(diff) < 0.01
+    val isBalanced = !hasReportedSms || abs(diff) < 0.01
+    val netMovement = calculatedBalance - openingBalance
 
     GlassBox(
         modifier = Modifier.fillMaxWidth(),
@@ -299,31 +281,29 @@ private fun AccountGlassReconciliationCard(
                     }
                 }
 
-                if (!isCash) {
-                    val statusColor = if (isBalanced) RestrainedGreen else RestrainedRed
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(statusColor.copy(alpha = 0.14f))
-                            .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isBalanced) Icons.Default.CheckCircle else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = statusColor,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isBalanced) "Matched" else "Mismatch",
-                            color = statusColor,
-                            fontFamily = DisplayFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                val statusColor = if (isBalanced) RestrainedGreen else RestrainedRed
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isBalanced) Icons.Default.CheckCircle else Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isBalanced) "Matched" else "Mismatch",
+                        color = statusColor,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -335,7 +315,7 @@ private fun AccountGlassReconciliationCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isCash) "Physical Cash" else "Latest SMS Balance",
+                        text = "Latest SMS Balance",
                         color = SubtleGrey,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
@@ -343,8 +323,12 @@ private fun AccountGlassReconciliationCard(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (hideAmount) "ZMW ••••" else "ZMW ${"%,.2f".format(reportedBalance)}",
-                        color = SoftWhite,
+                        text = when {
+                            hideAmount -> "ZMW ••••"
+                            !hasReportedSms -> "No SMS yet"
+                            else -> "ZMW ${"%,.2f".format(reportedBalance)}"
+                        },
+                        color = if (hasReportedSms) SoftWhite else MutedSilver,
                         fontFamily = MonoFontFamily,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -381,8 +365,9 @@ private fun AccountGlassReconciliationCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val netStr = if (netMovement >= 0) "+K ${"%,.2f".format(netMovement)}" else "-K ${"%,.2f".format(abs(netMovement))}"
                 Text(
-                    text = if (hideAmount) "Starting: ZMW ••••" else "Starting: ZMW ${"%,.2f".format(openingBalance)}",
+                    text = if (hideAmount) "Starting: ZMW ••••" else "Start: K ${"%,.2f".format(openingBalance)} • Net: $netStr",
                     color = SubtleGrey,
                     fontFamily = MonoFontFamily,
                     fontSize = 11.sp,
@@ -390,7 +375,7 @@ private fun AccountGlassReconciliationCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (!isCash && !isBalanced) {
+                if (!isBalanced) {
                     Text(
                         text = if (hideAmount) "Diff: ••••" else "Diff: ZMW ${"%,.2f".format(diff)}",
                         color = RestrainedRed,

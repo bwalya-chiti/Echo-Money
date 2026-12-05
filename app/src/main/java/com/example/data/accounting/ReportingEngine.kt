@@ -47,21 +47,10 @@ object ReportingEngine {
         var delta = 0L
         for (t in txns) {
             if (t.status != "SUCCESSFUL" && t.status != "REVERSED") continue
-            if (t.provider !in listOf("AIRTEL", "MTN", "CASH")) continue
+            if (t.provider !in listOf("AIRTEL", "MTN")) continue
             when (t.direction) {
-                "CREDIT" -> {
-                    delta += t.amountMinor
-                    if (t.transactionType == "CASH_DEPOSIT" && t.provider != "CASH") {
-                        delta -= t.amountMinor
-                    }
-                    delta -= t.feeMinor
-                }
-                "DEBIT" -> {
-                    delta -= (t.amountMinor + t.feeMinor)
-                    if (t.transactionType == "CASH_WITHDRAWAL" && t.provider != "CASH") {
-                        delta += t.amountMinor
-                    }
-                }
+                "CREDIT" -> delta += t.amountMinor - t.feeMinor
+                "DEBIT" -> delta -= (t.amountMinor + t.feeMinor)
             }
         }
         return delta
@@ -128,6 +117,11 @@ object ReportingEngine {
                 }
                 "CASH_WITHDRAWAL" -> {
                     cashWithdrawals += t.amountMinor
+                    sent += t.amountMinor
+                    actualExpenses += t.amountMinor
+                }
+                "CASH_DEPOSIT" -> {
+                    received += t.amountMinor
                 }
                 "LOAN_REPAYMENT" -> {
                     loanRepayments += t.amountMinor
@@ -142,10 +136,10 @@ object ReportingEngine {
             }
         }
 
-        // Exact balances at startOfDay and endOfDay
+        // Exact mobile money balances at startOfDay and endOfDay
         val accounts = accountDao.getAllAccounts()
         val baseOpeningTotal = accounts
-            .filter { it.provider in listOf("AIRTEL", "MTN", "CASH") }
+            .filter { it.provider in listOf("AIRTEL", "MTN") }
             .sumOf { it.openingBalanceMinor }
 
         val priorDelta = computeCombinedWalletDelta(postedTxns.filter { it.transactionDate < startOfDay })

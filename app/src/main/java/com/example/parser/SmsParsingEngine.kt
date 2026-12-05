@@ -10,7 +10,7 @@ object SmsParsingEngine {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    fun parse(sender: String?, body: String): ParsedTransaction? {
+    fun parse(sender: String?, body: String, fallbackTimestamp: Long? = null): ParsedTransaction? {
         if (SmsMessageClassifier.isNonTransactionalMessage(sender, body)) {
             return null
         }
@@ -18,13 +18,13 @@ object SmsParsingEngine {
         val detectedProvider = SmsProviderDetector.detectProvider(sender, body)
 
         return when (detectedProvider) {
-            "AIRTEL" -> AirtelSmsParser.parse(body)
-            "MTN" -> MtnSmsParser.parse(body)
+            "AIRTEL" -> AirtelSmsParser.parse(body, fallbackTimestamp)
+            "MTN" -> MtnSmsParser.parse(body, fallbackTimestamp)
             else -> {
                 if (!SmsMessageClassifier.hasMobileMoneyEvidence(sender, body)) {
                     null
                 } else {
-                    AirtelSmsParser.parse(body) ?: MtnSmsParser.parse(body)
+                    AirtelSmsParser.parse(body, fallbackTimestamp) ?: MtnSmsParser.parse(body, fallbackTimestamp)
                 }
             }
         }

@@ -82,6 +82,7 @@ import java.util.Locale
 fun SettingsScreen(
     state: UiState,
     onRequestSmsPermission: () -> Unit,
+    onScanInboxSms: () -> Unit = {},
     onOpenSetPin: () -> Unit,
     onDisablePin: () -> Unit,
     onToggleBiometrics: (Boolean) -> Unit,
@@ -260,11 +261,28 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "• Reads Airtel Money & MTN MoMo SMS messages privately on your phone.\n• Keep battery optimization set to Unrestricted for instant alerts.",
+                        text = "• Reads Airtel Money & MTN MoMo SMS messages and post-transaction balances privately on your phone.\n• Keep battery optimization set to Unrestricted for instant alerts.",
                         color = MutedSilver.copy(alpha = 0.78f),
                         fontSize = 11.sp,
                         lineHeight = 17.sp
                     )
+                    if (state.isSmsPermissionGranted) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = onScanInboxSms,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("scan_inbox_sms_button"),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
+                            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Scan Existing SMS Inbox", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
@@ -314,7 +332,7 @@ fun SettingsScreen(
                                         ) {
                                             Text(
                                                 text = "${log.provider} • ${log.processingStatus}",
-                                                color = if (log.processingStatus == "SUCCESS") RestrainedGreen else RestrainedRed,
+                                                color = if (log.processingStatus == "POSTED" || log.processingStatus == "SUCCESS") RestrainedGreen else RestrainedRed,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold
                                             )

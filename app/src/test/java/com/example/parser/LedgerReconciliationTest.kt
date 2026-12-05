@@ -147,4 +147,106 @@ class LedgerReconciliationTest {
         val airtel = accounts.find { it.provider == "AIRTEL" }
         assertEquals(0.90, airtel?.lastReportedBalance ?: 0.0, 0.001)
     }
+
+    @Test
+    fun testMergedCompanionSms_ReconcileCurrentBalanceHasZeroMismatch() = runBlocking {
+        // SMS 1 + Companion SMS 2 share the same TID (triggers journal_entry re-posting)
+        val sms1 = "Payment of ZMW 145.00 Till Number MNOWALLET NFS SETTLEMENT ACCOUNT. Airtel Money bal is ZMW 0.90. TID : MP261101.1131.K33436."
+        val sms2 = "You have sent Money to Bwalya Blessings on 0766313205.Amount K145. Txn. ID : MP261101.1131.K33436.Your available balance is K0.90"
+        repository.processIncomingSms("AirtelMoney", sms1)
+        repository.processIncomingSms("AirtelMoney", sms2)
+
+        // Net ledger movement MUST be -145.00 ZMW (-14500 minor), never doubled to -290.00
+        val netMovement = com.example.data.accounting.ReconciliationEngine.calculateNetLedgerMovementMinor(db, "AIRTEL")
+        assertEquals(-14500L, netMovement)
+
+        // User enters current balance = ZMW 200.90 -> opening should become 200.90 - (-145.00) = 345.90
+        repository.reconcileAccount("AIRTEL", 200.90)
+        val airtel = repository.getAccounts().find { it.provider == "AIRTEL" }
+        assertEquals(34590L, airtel?.openingBalanceMinor)
+        assertEquals(20090L, airtel?.lastReportedBalanceMinor)
+        assertEquals(20090L, com.example.data.accounting.ReconciliationEngine.calculateRunningBalance(db, "AIRTEL"))
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("AIRTEL").isEmpty())
+    }
+
+    @Test
+    fun testUpdateOpeningBalance_AutoResolvesMatchingDiscrepancy() = runBlocking {
+        val sms = "PAID ZMW 5.00 to SOCHESCARE AIRTEL Charge ZMW 0.00, TID MP261101.0843.A95608. Bal ZMW 0.90 Date: 01-November-2026"
+        repository.processIncomingSms("AirtelMoney", sms)
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("AIRTEL").isNotEmpty())
+
+        // Opening was 5.90 -> 5.90 - 5.00 = 0.90 (matches reported SMS balance 0.90)
+        repository.updateOpeningBalance("AIRTEL", 5.90)
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("AIRTEL").isEmpty())
+    }
+
+    @Test
+    fun testSpendingBuckets_DaysWeeksMonthsAggregation() {
+        val now = 1_764_892_800_000L // Dec 05 2025 00:00:00 UTC reference
+        val dayMs = 24L * 60 * 60 * 1000L
+        val txns = listOf(
+            com.example.data.model.Transaction(
+                provider = "AIRTEL",
+                transactionType = "MERCHANT_PAYMENT",
+                direction = "DEBIT",
+                status = "SUCCESSFUL",
+                categoryName = "Utility Bills",
+                amount = 100.0,
+                transactionDate = now - dayMs
+            ),
+            com.example.data.model.Transaction(
+                provider = "MTN",
+                transactionType = "CASH_WITHDRAWAL",
+                direction = "DEBIT",
+                status = "SUCCESSFUL",
+                categoryName = "Cash Withdrawal",
+                amount = 50.0,
+                transactionDate = now - (10 * dayMs)
+            ),
+            com.example.data.model.Transaction(
+                provider = "AIRTEL",
+                transactionType = "OUTGOING_TRANSFER",
+                direction = "DEBIT",
+                status = "SUCCESSFUL",
+                isInternalTransfer = true,
+                categoryName = "Internal Account Transfer",
+                amount = 300.0,
+                transactionDate = now - dayMs
+            )
+        )
+
+        val spending = com.example.ui.components.filterMobileMoneySpending(txns, "ALL")
+        assertEquals(2, spending.size)
+
+        val dayBuckets = com.example.ui.components.buildSpendingBuckets(spending, com.example.ui.components.SpendingGranularity.DAYS, now)
+        assertEquals(14, dayBuckets.size)
+        assertEquals(150.0, dayBuckets.sumOf { it.totalAmount }, 0.001)
+
+        val weekBuckets = com.example.ui.components.buildSpendingBuckets(spending, com.example.ui.components.SpendingGranularity.WEEKS, now)
+        assertEquals(10, weekBuckets.size)
+        assertEquals(150.0, weekBuckets.sumOf { it.totalAmount }, 0.001)
+
+        val monthBuckets = com.example.ui.components.buildSpendingBuckets(spending, com.example.ui.components.SpendingGranularity.MONTHS, now)
+        assertEquals(12, monthBuckets.size)
+        assertEquals(150.0, monthBuckets.sumOf { it.totalAmount }, 0.001)
+    }
+
+    @Test
+    fun testPostTransactionBalanceExtraction_UpdatesAccountReportedBalance() = runBlocking {
+        val mtnSms = "Yello. You have received ZMW 100.00 from Jane Phiri. Your new balance is 243.26. Financial Transaction ID: 10980011224."
+        val res1 = repository.processIncomingSms("MTNMoMo", mtnSms, 1_764_800_000_000L)
+        assertTrue(res1 is IngestionResult.Success)
+        val txn1 = (res1 as IngestionResult.Success).transaction
+        assertEquals(24326L, txn1.balanceAfterMinor)
+
+        val airtelSms = "You have sent ZMW 30.00 to Banda. Avail Bal: K 120.50. TID: MP261103.1600.K12345"
+        val res2 = repository.processIncomingSms("AirtelMoney", airtelSms, 1_764_800_060_000L)
+        assertTrue(res2 is IngestionResult.Success)
+        val txn2 = (res2 as IngestionResult.Success).transaction
+        assertEquals(12050L, txn2.balanceAfterMinor)
+
+        val accounts = repository.getAccounts()
+        assertEquals(24326L, accounts.find { it.provider == "MTN" }?.lastReportedBalanceMinor)
+        assertEquals(12050L, accounts.find { it.provider == "AIRTEL" }?.lastReportedBalanceMinor)
+    }
 }

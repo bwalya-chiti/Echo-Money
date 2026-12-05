@@ -576,11 +576,22 @@ fun TransactionRowCard(
                     isWithdrawal -> Text("Cash Out", color = CashTeal, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     isLoan -> Text("Loan", color = RestrainedYellow, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     transaction.fee > 0 -> Text("+K${"%.2f".format(transaction.fee)} fee", color = SubtleGrey, fontSize = 10.sp)
-                    !showReference && !transaction.transactionReference.isNullOrBlank() -> Text(
+                    !showReference && !transaction.transactionReference.isNullOrBlank() && transaction.balanceAfterMinor == null -> Text(
                         transaction.transactionReference.take(10),
                         color = SubtleGrey,
                         fontFamily = MonoFontFamily,
                         fontSize = 9.sp
+                    )
+                }
+                if (!isFailed && transaction.balanceAfterMinor != null) {
+                    Text(
+                        text = if (hideAmount) "Bal: K••••" else "Bal: K${"%,.2f".format(transaction.balanceAfter ?: 0.0)}",
+                        color = MutedSilver.copy(alpha = 0.85f),
+                        fontFamily = MonoFontFamily,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

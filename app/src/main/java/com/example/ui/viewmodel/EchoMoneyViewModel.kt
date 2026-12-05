@@ -40,6 +40,8 @@ data class FinancialMetrics(
     val mtnReconciliationDiff: Double = 0.0,
     val cashCalculatedBalance: Double = 0.0,
     val hasReconciliationDiscrepancy: Boolean = false,
+    val hasAirtelReportedBalance: Boolean = false,
+    val hasMtnReportedBalance: Boolean = false,
     val periodIncome: Double = 0.0,
     val periodExpenses: Double = 0.0,
     val periodWithdrawals: Double = 0.0,
@@ -205,11 +207,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                     !txn.isInternalTransfer &&
                     txn.transactionType != "LOAN_DISBURSEMENT" &&
                     txn.transactionType != "REVERSAL" &&
-                    txn.transactionType != "REFUND" &&
-                    txn.transactionType != "CASH_DEPOSIT"
+                    txn.transactionType != "REFUND"
                 "EXPENSE" -> (txn.status == "SUCCESSFUL" || txn.status == "REVERSED") &&
                     txn.direction == "DEBIT" &&
-                    txn.transactionType != "CASH_WITHDRAWAL" &&
                     txn.transactionType != "LOAN_REPAYMENT" &&
                     !txn.isInternalTransfer &&
                     txn.transactionType != "REVERSAL" &&
@@ -354,11 +354,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     ): FinancialMetrics {
         val airtelAcc = accounts.find { it.provider == "AIRTEL" }
         val mtnAcc = accounts.find { it.provider == "MTN" }
-        val cashAcc = accounts.find { it.provider == "CASH" }
 
         var airtelCalcMinor = airtelAcc?.openingBalanceMinor ?: 0L
         var mtnCalcMinor = mtnAcc?.openingBalanceMinor ?: 0L
-        var cashCalcMinor = cashAcc?.openingBalanceMinor ?: 0L
 
         var pGrossIncomeMinor = 0L
         var pGrossExpensesMinor = 0L
@@ -376,35 +374,20 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
             val isCredit = t.direction == "CREDIT"
             val isDebit = t.direction == "DEBIT"
-            val isWithdrawal = t.transactionType == "CASH_WITHDRAWAL"
-            val isDeposit = t.transactionType == "CASH_DEPOSIT"
 
-            when (t.provider) {
+            when (t.provider.uppercase().trim()) {
                 "AIRTEL" -> {
                     if (isCredit) {
-                        airtelCalcMinor += t.amountMinor
-                        if (isDeposit) cashCalcMinor -= t.amountMinor
-                        airtelCalcMinor -= t.feeMinor
+                        airtelCalcMinor += t.amountMinor - t.feeMinor
                     } else if (isDebit) {
                         airtelCalcMinor -= (t.amountMinor + t.feeMinor)
-                        if (isWithdrawal) cashCalcMinor += t.amountMinor
                     }
                 }
                 "MTN" -> {
                     if (isCredit) {
-                        mtnCalcMinor += t.amountMinor
-                        if (isDeposit) cashCalcMinor -= t.amountMinor
-                        mtnCalcMinor -= t.feeMinor
+                        mtnCalcMinor += t.amountMinor - t.feeMinor
                     } else if (isDebit) {
                         mtnCalcMinor -= (t.amountMinor + t.feeMinor)
-                        if (isWithdrawal) cashCalcMinor += t.amountMinor
-                    }
-                }
-                "CASH" -> {
-                    if (isCredit) {
-                        cashCalcMinor += t.amountMinor - t.feeMinor
-                    } else if (isDebit) {
-                        cashCalcMinor -= (t.amountMinor + t.feeMinor)
                     }
                 }
             }
@@ -416,8 +399,13 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                     pInternalTransfersMinor += t.amountMinor
                 } else {
                     when (t.transactionType) {
-                        "CASH_WITHDRAWAL" -> pWithdrawalsMinor += t.amountMinor
-                        "CASH_DEPOSIT" -> { /* Moves cash into mobile money; net zero across wallets */ }
+                        "CASH_WITHDRAWAL" -> {
+                            pWithdrawalsMinor += t.amountMinor
+                            pGrossExpensesMinor += t.amountMinor
+                        }
+                        "CASH_DEPOSIT" -> {
+                            pGrossIncomeMinor += t.amountMinor
+                        }
                         "LOAN_DISBURSEMENT" -> pLoanProceedsMinor += t.amountMinor
                         "LOAN_REPAYMENT" -> pLoanRepaymentsMinor += t.amountMinor
                         "REVERSAL", "REFUND" -> {
@@ -444,13 +432,15 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         val pNetCashFlowMinor = (pGrossIncomeMinor + pLoanProceedsMinor + pCreditReversalsMinor) -
             (pGrossExpensesMinor + pLoanRepaymentsMinor + pDebitReversalsMinor + pFeesMinor)
 
+        val hasAirtelReported = airtelAcc?.lastReportedBalanceMinor != null
+        val hasMtnReported = mtnAcc?.lastReportedBalanceMinor != null
         val airtelReportedMinor = airtelAcc?.lastReportedBalanceMinor ?: airtelCalcMinor
         val mtnReportedMinor = mtnAcc?.lastReportedBalanceMinor ?: mtnCalcMinor
         val airtelDiffMinor = airtelCalcMinor - airtelReportedMinor
         val mtnDiffMinor = mtnCalcMinor - mtnReportedMinor
-        val hasDiscrepancy = (airtelAcc?.lastReportedBalanceMinor != null && airtelDiffMinor != 0L) ||
-            (mtnAcc?.lastReportedBalanceMinor != null && mtnDiffMinor != 0L)
-        val combinedMinor = airtelCalcMinor + mtnCalcMinor + cashCalcMinor
+        val hasDiscrepancy = (hasAirtelReported && airtelDiffMinor != 0L) ||
+            (hasMtnReported && mtnDiffMinor != 0L)
+        val combinedMinor = airtelCalcMinor + mtnCalcMinor
 
         return FinancialMetrics(
             combinedBalance = Money.toZmw(combinedMinor),
@@ -460,8 +450,10 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             mtnReportedBalance = Money.toZmw(mtnReportedMinor),
             mtnCalculatedBalance = Money.toZmw(mtnCalcMinor),
             mtnReconciliationDiff = Money.toZmw(mtnDiffMinor),
-            cashCalculatedBalance = Money.toZmw(cashCalcMinor),
+            cashCalculatedBalance = 0.0,
             hasReconciliationDiscrepancy = hasDiscrepancy,
+            hasAirtelReportedBalance = hasAirtelReported,
+            hasMtnReportedBalance = hasMtnReported,
             periodIncome = Money.toZmw(pIncomeMinor),
             periodExpenses = Money.toZmw(pExpensesMinor),
             periodWithdrawals = Money.toZmw(pWithdrawalsMinor),
@@ -493,6 +485,28 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setSmsPermissionGranted(granted: Boolean) {
         _isSmsPermissionGranted.value = granted
+    }
+
+    fun scanInboxSms(silentIfEmpty: Boolean = false) {
+        viewModelScope.launch {
+            val result = com.example.sms.SmsInboxScanner.scanInbox(getApplication(), repository)
+            if (result.permissionMissing) {
+                if (!silentIfEmpty) {
+                    showMessage("Please allow SMS access first so Echo Money can read your mobile money messages.")
+                }
+                return@launch
+            }
+            val totalUpdated = result.importedTransactions + result.balanceUpdates
+            if (totalUpdated > 0) {
+                showMessage(
+                    "Found ${result.importedTransactions} transaction${if (result.importedTransactions == 1) "" else "s"} and ${result.balanceUpdates} balance update${if (result.balanceUpdates == 1) "" else "s"} from SMS."
+                )
+            } else if (!silentIfEmpty) {
+                showMessage("SMS inbox checked — all mobile money transactions and balances are already up to date.")
+            }
+            refreshDailyStatement()
+            refreshSystemDiagnostics()
+        }
     }
 
     fun dismissSnackbar() {
@@ -711,10 +725,13 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     init {
+        viewModelScope.launch {
+            repository.verifyAndRepairLedger()
+            refreshDailyStatement()
+            refreshSystemDiagnostics()
+        }
         refreshLocalBackups()
         loadAutoBackupSchedule()
-        refreshDailyStatement()
-        refreshSystemDiagnostics()
     }
 
     fun refreshLocalBackups() {

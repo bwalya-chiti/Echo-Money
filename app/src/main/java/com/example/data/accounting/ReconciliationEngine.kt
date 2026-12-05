@@ -25,13 +25,39 @@ data class AccountReconciliationStatus(
 
 object ReconciliationEngine {
 
+    /**
+     * Ensures journal_entries and journal_lines are strictly synchronized with posted transactions.
+     * Cleans up any orphaned journal lines (e.g. from prior companion SMS merges or edits)
+     * and backfills missing journal entries for posted transactions.
+     */
+    suspend fun repairAndSyncLedger(database: AppDatabase) {
+        val journalDao = database.journalDao()
+        val transactionDao = database.transactionDao()
+
+        journalDao.deleteOrphanedJournalLines()
+
+        val allTxns = transactionDao.getAllTransactions()
+        for (txn in allTxns) {
+            val shouldBePosted = (txn.status == "SUCCESSFUL" || txn.status == "REVERSED") &&
+                txn.direction != "NONE" &&
+                txn.amountMinor > 0L
+            val existingEntry = journalDao.getJournalEntryForTransaction(txn.id)
+            if (shouldBePosted && existingEntry == null) {
+                AccountingEngine.postTransaction(database, txn)
+            } else if (!shouldBePosted && existingEntry != null) {
+                journalDao.deleteJournalForTransaction(txn.id)
+            }
+        }
+    }
+
     suspend fun calculateNetLedgerMovementMinor(database: AppDatabase, provider: String): Long {
         val accountDao = database.accountDao()
         val journalDao = database.journalDao()
 
-        val walletCode = AccountingEngine.getWalletAccountCode(provider)
+        val normalizedProvider = provider.uppercase().trim()
+        val walletCode = AccountingEngine.getWalletAccountCode(normalizedProvider)
         val account = accountDao.getAccountByCode(walletCode)
-            ?: accountDao.getAccountByProvider(provider)
+            ?: accountDao.getAccountByProvider(normalizedProvider)
             ?: return 0L
 
         val debits = journalDao.getSumDebitsForAccount(account.id) ?: 0L

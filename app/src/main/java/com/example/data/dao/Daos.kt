@@ -46,13 +46,16 @@ interface AccountDao {
     suspend fun updateAccount(account: Account)
 
     @Query("UPDATE accounts SET lastReportedBalanceMinor = :balanceMinor, lastBalanceUpdate = :timestamp WHERE provider = :provider")
-    suspend fun updateLastReportedBalanceMinor(provider: String, balanceMinor: Long, timestamp: Long)
+    suspend fun updateLastReportedBalanceMinor(provider: String, balanceMinor: Long?, timestamp: Long?)
 
     @Query("UPDATE accounts SET openingBalanceMinor = :balanceMinor WHERE provider = :provider")
     suspend fun updateOpeningBalanceMinor(provider: String, balanceMinor: Long)
 
     @Query("UPDATE accounts SET lastReportedBalanceMinor = :balanceMinor, lastBalanceUpdate = :timestamp, reconciledAt = :timestamp, isReconciled = 1 WHERE provider = :provider")
     suspend fun markReconciledMinor(provider: String, balanceMinor: Long, timestamp: Long)
+
+    @Query("UPDATE accounts SET openingBalanceMinor = 0, lastReportedBalanceMinor = NULL, lastBalanceUpdate = NULL, isReconciled = 1, reconciledAt = NULL WHERE provider = :provider")
+    suspend fun resetAccountBalances(provider: String)
 
     suspend fun updateLastReportedBalance(provider: String, balance: Double, timestamp: Long) {
         updateLastReportedBalanceMinor(provider, com.example.data.model.Money.fromZmw(balance), timestamp)
@@ -143,8 +146,20 @@ interface JournalDao {
     @Query("SELECT COUNT(*) FROM journal_entries")
     suspend fun getJournalEntryCount(): Int
 
+    @Query("DELETE FROM journal_lines WHERE journalEntryId IN (SELECT id FROM journal_entries WHERE transactionId = :transactionId)")
+    suspend fun deleteJournalLinesForTransaction(transactionId: Long)
+
     @Query("DELETE FROM journal_entries WHERE transactionId = :transactionId")
-    suspend fun deleteJournalForTransaction(transactionId: Long)
+    suspend fun deleteJournalEntryForTransaction(transactionId: Long)
+
+    @androidx.room.Transaction
+    suspend fun deleteJournalForTransaction(transactionId: Long) {
+        deleteJournalLinesForTransaction(transactionId)
+        deleteJournalEntryForTransaction(transactionId)
+    }
+
+    @Query("DELETE FROM journal_lines WHERE journalEntryId NOT IN (SELECT id FROM journal_entries)")
+    suspend fun deleteOrphanedJournalLines()
 
     @Query("DELETE FROM journal_lines")
     suspend fun deleteAllJournalLines()

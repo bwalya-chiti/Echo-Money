@@ -84,7 +84,7 @@ class DoubleEntryAccountingTest {
     }
 
     @Test
-    fun testCashWithdrawal_MovesToCashAssetWithoutConsumptionExpense() = runBlocking {
+    fun testCashWithdrawal_ExpensesImmediatelyWithoutCashAssetTracking() = runBlocking {
         val withdrawSms = "You have withdrawn 40.00 ZMW from your mobile money account at on 2026-11-01 11:50:00. Your new balance:143.26 ZMW. Financial Transaction Id: 10978934053."
         repository.processIncomingSms("MTNMoMo", withdrawSms)
 
@@ -98,15 +98,17 @@ class DoubleEntryAccountingTest {
 
         assertNotNull(debitLine)
         assertNotNull(creditLine)
-        assertEquals(AccountingEngine.ASSET_CASH, debitLine!!.accountCode)
+        assertEquals(AccountingEngine.EXP_WITHDRAWAL, debitLine!!.accountCode)
         assertEquals(AccountingEngine.ASSET_MTN, creditLine!!.accountCode)
         assertEquals(4000L, debitLine.debitMinor)
         assertEquals(4000L, creditLine.creditMinor)
 
-        // Check Daily Statement: Cash withdrawal is separated from actual consumption
+        // Check Daily Statement: Cash withdrawal is treated as immediate spending
         val statement = ReportingEngine.generateDailyStatement(db, tx.transactionDate)
         assertEquals(4000L, statement.cashWithdrawalsMinor)
-        assertEquals(0L, statement.actualExpenditureMinor)
+        assertEquals(4000L, statement.actualExpenditureMinor)
+        assertEquals(-4000L, statement.netExternalCashFlowMinor)
+        assertEquals(-4000L, statement.netAccountMovementMinor)
     }
 
     @Test
@@ -174,15 +176,27 @@ class DoubleEntryAccountingTest {
     }
 
     @Test
-    fun testCashDeposit_DebitsWalletAndCreditsCashAsset() = runBlocking {
+    fun testCashDeposit_DebitsWalletAndCreditsDepositIncome() = runBlocking {
         repository.updateOpeningBalance("AIRTEL", 50.90)
-        repository.updateOpeningBalance("CASH", 300.00)
 
         val depositSms = "Cash deposit of ZMW 200.00 by Agent LUSAKA CENTRAL BOOTH on 2026-11-02 10:00:00. TID: MP261102.1000.C44910. New balance: ZMW 250.90"
         repository.processIncomingSms("AirtelMoney", depositSms)
 
         assertEquals(25090L, ReconciliationEngine.calculateRunningBalance(db, "AIRTEL"))
-        assertEquals(10000L, ReconciliationEngine.calculateRunningBalance(db, "CASH"))
+
+        val tx = repository.getTransactions().first()
+        val entry = db.journalDao().getJournalEntryForTransaction(tx.id)
+        assertNotNull(entry)
+        val lines = db.journalDao().getJournalLinesForEntry(entry!!.id)
+        val debitLine = lines.find { it.debitMinor > 0L }
+        val creditLine = lines.find { it.creditMinor > 0L }
+        assertEquals(AccountingEngine.ASSET_AIRTEL, debitLine?.accountCode)
+        assertEquals(AccountingEngine.INC_CASH_DEPOSIT, creditLine?.accountCode)
+
+        val statement = ReportingEngine.generateDailyStatement(db, tx.transactionDate)
+        assertEquals(20000L, statement.externalMoneyReceivedMinor)
+        assertEquals(20000L, statement.netExternalCashFlowMinor)
+        assertEquals(20000L, statement.netAccountMovementMinor)
     }
 
     @Test
@@ -198,7 +212,7 @@ class DoubleEntryAccountingTest {
     }
 
     @Test
-    fun testReconcileAccount_AdjustsOpeningAndResolvesDiscrepanciesForCashAndMoMo() = runBlocking {
+    fun testReconcileAccount_AdjustsOpeningAndResolvesDiscrepanciesForMoMo() = runBlocking {
         val withdrawSms = "You have withdrawn 40.00 ZMW from your mobile money account at on 2026-11-01 11:50:00. Your new balance:143.26 ZMW. Financial Transaction Id: 10978934053."
         repository.processIncomingSms("MTNMoMo", withdrawSms)
 
@@ -208,11 +222,7 @@ class DoubleEntryAccountingTest {
         repository.reconcileAccount("MTN", 143.26)
         assertEquals(14326L, ReconciliationEngine.calculateRunningBalance(db, "MTN"))
         assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isEmpty())
-
-        // Cash has +40.00 movement from withdrawal; reconcile CASH to 100.00 -> opening should become 60.00
-        repository.reconcileAccount("CASH", 100.00)
-        assertEquals(10000L, ReconciliationEngine.calculateRunningBalance(db, "CASH"))
-        val cashAcc = repository.getAccounts().find { it.provider == "CASH" }
-        assertEquals(6000L, cashAcc?.openingBalanceMinor)
+        val mtnAcc = repository.getAccounts().find { it.provider == "MTN" }
+        assertEquals(18326L, mtnAcc?.openingBalanceMinor)
     }
 }

@@ -543,4 +543,224 @@ class SmsParserUnitTest {
             assertNull("Expected null for non-transactional SMS from $sender: $body", SmsParsingEngine.parse(sender, body))
         }
     }
+
+    // 27. Airtel P2P Inline Transfer with Date, Fee, and TID
+    @Test
+    fun testAirtel_SentDirectWithDateAndFee() {
+        val sms = "You have sent ZMW 150.00 to Mutale Banda (0977123456) on 2026-11-03 09:12:00. Fee: ZMW 2.50. Bal: ZMW 47.50. TID: MP261103.0912.A11223."
+        val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
+        assertNotNull(parsed)
+        assertEquals("AIRTEL", parsed?.provider)
+        assertEquals("OUTGOING_TRANSFER", parsed?.transactionType)
+        assertEquals("DEBIT", parsed?.direction)
+        assertEquals(15000L, parsed?.amountMinor)
+        assertEquals(250L, parsed?.feeMinor)
+        assertEquals(4750L, parsed?.balanceAfterMinor)
+        assertEquals("Mutale Banda (0977123456)", parsed?.recipient)
+        assertEquals("MP261103.0912.A11223", parsed?.transactionReference)
+        assertTrue(parsed?.hasExplicitDate == true)
+        assertEquals(false, parsed?.requiresReview)
+    }
+
+    // 28. Airtel Airtime & Data Bundle Purchases
+    @Test
+    fun testAirtel_AirtimeAndBundlePurchases() {
+        val airtimeSms = "You have successfully purchased K10.00 Airtel Airtime for 0977123456. Bal: ZMW 90.00. TID: AT261103.1015.B22334"
+        val parsedAirtime = SmsParsingEngine.parse("AirtelMoney", airtimeSms)
+        assertNotNull(parsedAirtime)
+        assertEquals("MERCHANT_PAYMENT", parsedAirtime?.transactionType)
+        assertEquals("DEBIT", parsedAirtime?.direction)
+        assertEquals("Airtime", parsedAirtime?.categoryName)
+        assertEquals(1000L, parsedAirtime?.amountMinor)
+        assertEquals(9000L, parsedAirtime?.balanceAfterMinor)
+        assertEquals("AT261103.1015.B22334", parsedAirtime?.transactionReference)
+        assertEquals(false, parsedAirtime?.requiresReview)
+
+        val bundleSms = "Bundle purchase of ZMW 15.00 (2GB Weekly) successful. Bal: ZMW 65.00. TID: MP261103.1025.D44556"
+        val parsedBundle = SmsParsingEngine.parse("AirtelMoney", bundleSms)
+        assertNotNull(parsedBundle)
+        assertEquals("MERCHANT_PAYMENT", parsedBundle?.transactionType)
+        assertEquals("Internet & Data Bundles", parsedBundle?.categoryName)
+        assertEquals(1500L, parsedBundle?.amountMinor)
+        assertEquals(6500L, parsedBundle?.balanceAfterMinor)
+        assertEquals(false, parsedBundle?.requiresReview)
+    }
+
+    // 29. Airtel Bank-to-Wallet & Wallet-to-Bank Transfers
+    @Test
+    fun testAirtel_BankToWalletAndWalletToBank() {
+        val b2w = "Bank to Wallet transfer of ZMW 500.00 from ZANACO successful. New balance: ZMW 600.00. TID: BK261103.1100.E55667"
+        val parsedIn = SmsParsingEngine.parse("AirtelMoney", b2w)
+        assertNotNull(parsedIn)
+        assertEquals("INCOMING_TRANSFER", parsedIn?.transactionType)
+        assertEquals("CREDIT", parsedIn?.direction)
+        assertEquals("Bank to Wallet", parsedIn?.categoryName)
+        assertEquals(50000L, parsedIn?.amountMinor)
+        assertEquals(60000L, parsedIn?.balanceAfterMinor)
+        assertEquals("ZANACO", parsedIn?.sender)
+
+        val w2b = "Wallet to Bank transfer of ZMW 300.00 to ZANACO Acc 1234 successful. Fee: ZMW 5.00. New balance: ZMW 300.00. TID: BK261103.1130.F66778"
+        val parsedOut = SmsParsingEngine.parse("AirtelMoney", w2b)
+        assertNotNull(parsedOut)
+        assertEquals("OUTGOING_TRANSFER", parsedOut?.transactionType)
+        assertEquals("DEBIT", parsedOut?.direction)
+        assertEquals("Wallet to Bank", parsedOut?.categoryName)
+        assertEquals(30000L, parsedOut?.amountMinor)
+        assertEquals(500L, parsedOut?.feeMinor)
+        assertEquals(30000L, parsedOut?.balanceAfterMinor)
+        assertEquals("ZANACO Acc 1234", parsedOut?.recipient)
+    }
+
+    // 30. Airtel Cash Out Variant & Received Order Independence + Smart Merchant Categorization
+    @Test
+    fun testAirtel_CashOutVariant_And_BalanceBeforeTid_And_MerchantCategory() {
+        val cashOutSms = "Cash Out of ZMW 200.00 at Agent LUSAKA 01 on 03/11/2026 14:20:00. Fee: ZMW 5.00. New balance: ZMW 100.00. TID: CO261103.1420.H88990"
+        val parsedOut = SmsParsingEngine.parse("AirtelMoney", cashOutSms)
+        assertNotNull(parsedOut)
+        assertEquals("CASH_WITHDRAWAL", parsedOut?.transactionType)
+        assertEquals(20000L, parsedOut?.amountMinor)
+        assertEquals(500L, parsedOut?.feeMinor)
+        assertEquals(10000L, parsedOut?.balanceAfterMinor)
+        assertEquals("LUSAKA 01", parsedOut?.merchantOrAgent)
+        assertTrue(parsedOut?.hasExplicitDate == true)
+
+        val recSms = "You have received ZMW 50.00 from Chileshe Mwape (0977112233). New balance: ZMW 150.00. TID: MP261103.1200.G77889"
+        val parsedRec = SmsParsingEngine.parse("AirtelMoney", recSms)
+        assertNotNull(parsedRec)
+        assertEquals("INCOMING_TRANSFER", parsedRec?.transactionType)
+        assertEquals("Chileshe Mwape (0977112233)", parsedRec?.sender)
+        assertEquals(15000L, parsedRec?.balanceAfterMinor)
+        assertEquals("MP261103.1200.G77889", parsedRec?.transactionReference)
+
+        val shopSms = "Payment of ZMW 245.50 to SHOPRITE LUSAKA successful. Fee: ZMW 0.00. Bal: ZMW 50.00. TID: MP261103.1500.S99100"
+        val parsedShop = SmsParsingEngine.parse("AirtelMoney", shopSms)
+        assertNotNull(parsedShop)
+        assertEquals("Groceries & Shopping", parsedShop?.categoryName)
+        assertEquals(24550L, parsedShop?.amountMinor)
+    }
+
+    // 31. MTN Paid ZESCO with Token, Timestamped Transfer, Airtime Purchase, Named Agent Withdrawal & Wallet-to-Bank
+    @Test
+    fun testMtn_EnhancedFormats() {
+        val paidZesco = "Yello. You have paid 120.00 ZMW to ZESCO PREPAID at 2026-11-03 15:00:00. Token: 1234-5678-9012-3456. Fee: 0.00 ZMW. Your new balance: 116.26 ZMW. Financial Transaction Id: 10980345678."
+        val parsedZesco = SmsParsingEngine.parse("MTNMoMo", paidZesco)
+        assertNotNull(parsedZesco)
+        assertEquals("MTN", parsedZesco?.provider)
+        assertEquals("MERCHANT_PAYMENT", parsedZesco?.transactionType)
+        assertEquals("Utility Bills", parsedZesco?.categoryName)
+        assertEquals("ZESCO PREPAID", parsedZesco?.recipient)
+        assertEquals("Token: 1234-5678-9012-3456", parsedZesco?.description)
+        assertEquals(12000L, parsedZesco?.amountMinor)
+        assertEquals(11626L, parsedZesco?.balanceAfterMinor)
+        assertTrue(parsedZesco?.hasExplicitDate == true)
+
+        val transferTimed = "Yello. You have transferred 150.00 ZMW to Mwamba Chanda (0966554433) on 2026-11-03 13:45:00. Fee: 3.00 ZMW. Your new balance: 83.26 ZMW. Financial Transaction Id: 10980234567."
+        val parsedTransfer = SmsParsingEngine.parse("MTNMoMo", transferTimed)
+        assertNotNull(parsedTransfer)
+        assertEquals("OUTGOING_TRANSFER", parsedTransfer?.transactionType)
+        assertEquals("Mwamba Chanda (0966554433)", parsedTransfer?.recipient)
+        assertEquals(15000L, parsedTransfer?.amountMinor)
+        assertEquals(300L, parsedTransfer?.feeMinor)
+        assertEquals(8326L, parsedTransfer?.balanceAfterMinor)
+        assertTrue(parsedTransfer?.hasExplicitDate == true)
+
+        val airtimeMtn = "Yello, you have purchased airtime of ZMW 20.00 for 0966123456. Your new balance: 96.26 ZMW. Financial Transaction Id: 10980567890."
+        val parsedAirtime = SmsParsingEngine.parse("MTNMoMo", airtimeMtn)
+        assertNotNull(parsedAirtime)
+        assertEquals("MERCHANT_PAYMENT", parsedAirtime?.transactionType)
+        assertEquals("Airtime", parsedAirtime?.categoryName)
+        assertEquals(2000L, parsedAirtime?.amountMinor)
+        assertEquals(9626L, parsedAirtime?.balanceAfterMinor)
+
+        val agentWithdraw = "You have withdrawn 40.00 ZMW from your mobile money account at KABWE AGENT on 2026-11-01 11:50:00. Your new balance:143.26 ZMW. Financial Transaction Id: 10978934053."
+        val parsedWithdraw = SmsParsingEngine.parse("MTNMoMo", agentWithdraw)
+        assertNotNull(parsedWithdraw)
+        assertEquals("CASH_WITHDRAWAL", parsedWithdraw?.transactionType)
+        assertEquals("KABWE AGENT", parsedWithdraw?.merchantOrAgent)
+        assertEquals(4000L, parsedWithdraw?.amountMinor)
+        assertTrue(parsedWithdraw?.hasExplicitDate == true)
+
+        val w2bMtn = "Yello. Transfer of ZMW 200.00 to FNB ZAMBIA successful at 2026-11-03 18:30:00. Fee: ZMW 4.00. Your new balance: 382.26 ZMW. Financial Transaction ID: 10980890123."
+        val parsedW2b = SmsParsingEngine.parse("MTNMoMo", w2bMtn)
+        assertNotNull(parsedW2b)
+        assertEquals("OUTGOING_TRANSFER", parsedW2b?.transactionType)
+        assertEquals("Wallet to Bank", parsedW2b?.categoryName)
+        assertEquals(20000L, parsedW2b?.amountMinor)
+        assertEquals(400L, parsedW2b?.feeMinor)
+    }
+
+    // 32. Provider Disambiguation when MTN receipt mentions *115# and Bank TID Rejections
+    @Test
+    fun testProviderDisambiguation_And_NonMomoTidRejection() {
+        val mtnWithStar115 = "Yello.You have received ZMW 145.00 from AIRTEL NFS on your mobile money account at 2026-11-01 11:31:56. Message from sender: . Financial Transaction ID: 10978746895. Dial *115# to view balance. Thank you for using Momo from MTN."
+        assertEquals("MTN", SmsProviderDetector.detectProvider("", mtnWithStar115))
+        val parsed = SmsParsingEngine.parse("", mtnWithStar115)
+        assertEquals("MTN", parsed?.provider)
+
+        val fnbDebitWithTid = "FNB Alert: You have paid ZMW 350.00 to Shoprite. Avail Bal ZMW 1,200.00. TID: FNB998812"
+        assertNull("Non-MoMo bank SMS even with TID must be rejected", SmsParsingEngine.parse("FNB", fnbDebitWithTid))
+    }
+
+    // 33. Diverse Post-Transaction Balance Extraction Formats
+    @Test
+    fun testPostTransactionBalanceExtraction_AllCommonZambianVariants() {
+        // Avail Bal / Available bal
+        val availBalSms = "You have received ZMW 50.00 from Chileshe Mwape. Avail Bal: K 150.25. TID: MP261103.1200.G77889"
+        val parsedAvail = SmsParsingEngine.parse("AirtelMoney", availBalSms)
+        assertNotNull(parsedAvail)
+        assertEquals(15025L, parsedAvail?.balanceAfterMinor)
+
+        // Current balance / Curr. Bal
+        val currBalSms = "Yello. You have paid ZMW 25.00 to ZESCO. Current balance: ZMW 210.50. Financial Transaction ID: 10980011223."
+        val parsedCurr = SmsParsingEngine.parse("MTNMoMo", currBalSms)
+        assertNotNull(parsedCurr)
+        assertEquals(21050L, parsedCurr?.balanceAfterMinor)
+
+        // Omitted currency on balance ("Your new balance is 143.26.")
+        val noCurrencyBalSms = "Yello. You have received ZMW 100.00 from Jane Phiri. Your new balance is 143.26. Financial Transaction ID: 10980011224."
+        val parsedNoCurrency = SmsParsingEngine.parse("MTNMoMo", noCurrencyBalSms)
+        assertNotNull(parsedNoCurrency)
+        assertEquals(14326L, parsedNoCurrency?.balanceAfterMinor)
+
+        // New bal. with dot + K + zero balance
+        val zeroBalSms = "Cash Out of ZMW 100.00 at Agent LUSAKA 01. New bal. K 0.00. TID: CO261103.1420.H88991"
+        val parsedZero = SmsParsingEngine.parse("AirtelMoney", zeroBalSms)
+        assertNotNull(parsedZero)
+        assertEquals(0L, parsedZero?.balanceAfterMinor)
+
+        // Closing bal / ZMK / "balance is now"
+        val zmkBalSms = "You have sent ZMW 30.00 to Banda. Your Airtel Money balance is now ZMK 1,240.75. TID: MP261103.1600.K12345"
+        val parsedZmk = SmsParsingEngine.parse("AirtelMoney", zmkBalSms)
+        assertNotNull(parsedZmk)
+        assertEquals(124075L, parsedZmk?.balanceAfterMinor)
+
+        // Loan with colon after New balance
+        val loanColonSms = "Dear customer you have been credited with a NaSova loan of ZMW 200.00 from FIKILIZA. New balance: ZMW 205.50. Txn. Id: LN261103.1700.D12345"
+        val parsedLoan = SmsParsingEngine.parse("AirtelMoney", loanColonSms)
+        assertNotNull(parsedLoan)
+        assertEquals("LOAN_DISBURSEMENT", parsedLoan?.transactionType)
+        assertEquals(20550L, parsedLoan?.balanceAfterMinor)
+
+        // MTN MoMo standalone balance update variant
+        val momoBalSms = "Yello, your MTN MoMo balance is now 345.60 ZMW."
+        val parsedMomoBal = SmsParsingEngine.parse("MTNMoMo", momoBalSms)
+        assertNotNull(parsedMomoBal)
+        assertEquals("BALANCE_UPDATE", parsedMomoBal?.transactionType)
+        assertEquals(34560L, parsedMomoBal?.balanceAfterMinor)
+
+        // Fallback timestamp used when SMS lacks explicit date in body
+        val fixedTs = 1_764_800_000_000L
+        val parsedWithTs = SmsParsingEngine.parse("AirtelMoney", availBalSms, fixedTs)
+        assertEquals(fixedTs, parsedWithTs?.transactionDate)
+        assertTrue(parsedWithTs?.hasExplicitDate == true)
+    }
+
+    // 34. Guard: Ignore non-wallet balance clauses (e.g., loan/airtime balance) in favor of wallet balance
+    @Test
+    fun testBalanceExtraction_SkipsNonWalletBalanceClauses() {
+        val mixedSms = "Your NaSova loan repayment of ZMW 50.00 to FIKILIZA has been processed. Remaining loan balance: ZMW 100.00. New wallet balance: ZMW 25.50. TID: LN261103.1800.P99999"
+        val parsed = SmsParsingEngine.parse("AirtelMoney", mixedSms)
+        assertNotNull(parsed)
+        assertEquals(2550L, parsed?.balanceAfterMinor)
+    }
 }

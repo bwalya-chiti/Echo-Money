@@ -91,6 +91,7 @@ import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.ReviewCentreScreen
 import com.example.ui.screens.SecurityGateScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SpendingBreakdownScreen
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.theme.AbsoluteBlack
 import com.example.ui.theme.DisplayFontFamily
@@ -195,15 +196,20 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
     var showBackupVault by remember { mutableStateOf(false) }
     var showReviewCentre by remember { mutableStateOf(false) }
     var showDailyStatement by remember { mutableStateOf(false) }
+    var showSpendingBreakdown by remember { mutableStateOf(false) }
 
     // Check & request SMS and Notification permissions
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val smsGranted = results[Manifest.permission.RECEIVE_SMS] == true
+        val readGranted = results[Manifest.permission.READ_SMS] == true
         viewModel.setSmsPermissionGranted(smsGranted)
         if (smsGranted) {
-            viewModel.showMessage("SMS access enabled! New mobile money messages will be tracked automatically.")
+            viewModel.showMessage("SMS access enabled! Checking your existing mobile money SMS...")
+            if (readGranted) {
+                viewModel.scanInboxSms(silentIfEmpty = true)
+            }
         } else {
             viewModel.showMessage("SMS access was not granted. You can enable it anytime in Settings.")
         }
@@ -253,7 +259,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
     }
 
     // Back button handling
-    BackHandler(enabled = currentTab != NavigationTab.DASHBOARD && !showReviewCentre && !showDailyStatement && !showBackupVault) {
+    BackHandler(enabled = currentTab != NavigationTab.DASHBOARD && !showReviewCentre && !showDailyStatement && !showBackupVault && !showSpendingBreakdown) {
         currentTab = NavigationTab.DASHBOARD
     }
 
@@ -292,7 +298,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         }
     }
 
-    val isSecondaryScreenOpen = showReviewCentre || showDailyStatement || showBackupVault
+    val isSecondaryScreenOpen = showReviewCentre || showDailyStatement || showBackupVault || showSpendingBreakdown
     val showFab = !isSecondaryScreenOpen &&
         (currentTab == NavigationTab.DASHBOARD || currentTab == NavigationTab.TRANSACTIONS) &&
         !(currentTab == NavigationTab.DASHBOARD && uiState.isDashboardGated && !uiState.isSessionAuthenticated)
@@ -424,6 +430,20 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                         onUpdateAutoBackupSchedule = { freq -> viewModel.updateAutoBackupSchedule(freq) }
                     )
                 }
+            } else if (showSpendingBreakdown) {
+                BackHandler { showSpendingBreakdown = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                ) {
+                    SpendingBreakdownScreen(
+                        state = uiState,
+                        isBalancesHidden = isBalancesHidden,
+                        onBack = { showSpendingBreakdown = false },
+                        onSelectTransaction = { selectedTransaction = it }
+                    )
+                }
             } else {
                 Row(
                     modifier = Modifier
@@ -529,7 +549,8 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                                                 onSelectTransaction = { selectedTransaction = it },
                                                 onNavigateToTransactions = { currentTab = NavigationTab.TRANSACTIONS },
                                                 onOpenReviewCentre = { showReviewCentre = true },
-                                                onOpenDailyStatement = { showDailyStatement = true }
+                                                onOpenDailyStatement = { showDailyStatement = true },
+                                                onOpenSpendingBreakdown = { showSpendingBreakdown = true }
                                             )
                                         }
                                     }
@@ -561,7 +582,9 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                                         } else {
                                             AnalyticsScreen(
                                                 state = uiState,
-                                                onPeriodSelect = { viewModel.setPeriod(it) }
+                                                onPeriodSelect = { viewModel.setPeriod(it) },
+                                                onOpenSpendingBreakdown = { showSpendingBreakdown = true },
+                                                onSelectTransaction = { selectedTransaction = it }
                                             )
                                         }
                                     }
@@ -573,6 +596,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                                     NavigationTab.SETTINGS -> SettingsScreen(
                                         state = uiState,
                                         onRequestSmsPermission = { requestPermissions() },
+                                        onScanInboxSms = { viewModel.scanInboxSms(silentIfEmpty = false) },
                                         onOpenSetPin = { showSetPin = true },
                                         onDisablePin = { viewModel.disablePin() },
                                         onToggleBiometrics = { enabled ->
@@ -653,20 +677,23 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         }
 
         reconcileProvider?.let { prov ->
+            val acc = uiState.accounts.find { it.provider.equals(prov, ignoreCase = true) }
+            val opening = acc?.openingBalance ?: 0.0
+            val hasReportedSms = acc?.lastReportedBalanceMinor != null
             val reported = when (prov) {
                 "AIRTEL" -> uiState.metrics.airtelReportedBalance
-                "MTN" -> uiState.metrics.mtnReportedBalance
-                else -> uiState.metrics.cashCalculatedBalance
+                else -> uiState.metrics.mtnReportedBalance
             }
             val calculated = when (prov) {
                 "AIRTEL" -> uiState.metrics.airtelCalculatedBalance
-                "MTN" -> uiState.metrics.mtnCalculatedBalance
-                else -> uiState.metrics.cashCalculatedBalance
+                else -> uiState.metrics.mtnCalculatedBalance
             }
             ReconcileDialog(
                 provider = prov,
+                currentOpeningBalance = opening,
                 currentReported = reported,
                 currentCalculated = calculated,
+                hasReportedSmsBalance = hasReportedSms,
                 onDismiss = { reconcileProvider = null },
                 onSaveOpeningBalance = { bal -> viewModel.updateOpeningBalance(prov, bal) },
                 onReconcile = { bal -> viewModel.reconcileAccount(prov, bal) }

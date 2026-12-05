@@ -10,83 +10,132 @@ import java.util.regex.Pattern
  * containing currency figures (OTPs, promos, reminders, bundle/airtime usage alerts,
  * pending PIN prompts, casual chats, bank alerts) and non-transactional mobile-money
  * notices are reliably rejected before any fallback parser runs.
+ *
+ * Also provides shared normalization, reference/balance/fee/date extraction,
+ * and smart merchant categorization helpers across all telco parsers.
  */
 object SmsMessageClassifier {
 
     private val NON_TXN_OTP_OR_SECURITY = Regex(
-        """\b(otp|one[- ]time[- ]pass(?:word|code)|verification code|security code|auth(?:entication)? code|pin reset|pin changed|pin has been|do not share.*pin|never share.*pin|secret code|your pin is)\b""",
+        """\b(otp|one[- ]time[- ]pass(?:word|code)|verification code|security code|auth(?:entication)? (?:code|pin)|pin reset|pin changed|pin has been|do not share.*(?:pin|otp|code)|never share.*(?:pin|otp|code)|secret code|your pin is|is your (?:verification )?code)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val NON_TXN_PROMO_OR_MARKETING = Regex(
-        """\b(stand a chance|win up to|win zmw|win k\s?\d|jackpot|raffle|promo(?:tion)?|bonus|cashback|discount|enjoy \d+%|dial \*\d+# to win|new tariffs|fees start from|terms apply|t&cs apply|subscribe|unsubscribe|opt out)\b""",
+        """\b(stand a chance|stand to win|chance to win|win big|lucky winner|congratulations.*(?:won|winner)|win up to|win zmw|win k\s?\d|jackpot|raffle|weekly draw|promo(?:tion)?|special offer|exclusive offer|limited time offer|bonus (?:data|minutes|airtime)|cashback|discount|enjoy \d+%|enjoy (?:bonus|up to|free)|free (?:data|minutes|airtime|sms|mb|gb)|dial \*\d+# to (?:win|get|buy|activate|enjoy|subscribe)|recharge (?:with|and|your|now|to win|to get)|top\s*up (?:with|and|now)|new tariffs|fees start from|terms apply|t&cs apply|subscribe|unsubscribe|text stop to|opt ?out)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val NON_TXN_PENDING_OR_REQUEST = Regex(
-        """\b(approve (?:this )?(?:transaction|payment|debit)|enter (?:your )?pin to|pending approval|awaiting approval|waiting for approval|has requested (?:ZMW|K)?\s*\d|confirm payment|reply with pin|ussd push|authorize this)\b""",
+        """\b(approve (?:this )?(?:transaction|payment|debit)|enter (?:your )?pin to|pending approval|awaiting approval|waiting for approval|has requested (?:ZMW|K)?\s*\d|confirm payment|reply with (?:pin|1)|ussd push|authorize this)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val NON_TXN_LOAN_OFFER_OR_REMINDER = Regex(
-        """\b(qualif(?:y|ied) for|eligible for|borrow up to|apply for a? ?loan|loan offer|loan limit|is due on|due date|overdue|reminder[: ]|please repay|avoid penalty|repay your loan)\b""",
+        """\b(qualif(?:y|ied) for|eligible for|borrow up to|apply (?:now )?for(?: a)?(?: loan)?|loan offer|loan limit|is due on|due date|overdue|reminder[: ]|please repay|avoid penalty|repay your loan)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val NON_TXN_CARRIER_USAGE_OR_EXPIRY = Regex(
-        """\b(bundle (?:has )?expired|will expire|expires on|expires in|depleted|used \d+%|data balance is|main (?:account )?balance is|airtime balance is|talktime balance|you have recharged|sos credit|extra time|borrow airtime|data bundle left)\b""",
+        """\b(bundle (?:has )?expired|bundle balance is running low|will expire|expires on|expires in|depleted|used \d+%|data balance is|main (?:account )?balance is|airtime balance is|talktime balance|you have recharged|sos credit|emergency airtime|extra time|borrow airtime|data bundle left)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val NON_MOMO_INSTITUTION_SENDER = Regex(
+        """^(?:ZANACO|FNB|STANBIC|ABSA|INDO|ACCESS\s*BANK|ATLAS\s*MARA|UBA|NATSAVE|ZRA|NAPSA|BOZ|ECOBANK|INVESTRUST)$""",
         RegexOption.IGNORE_CASE
     )
 
     private val CONFIRMED_PAYMENT_PURCHASE_MARKERS = Regex(
-        """Payment of (?:ZMW|K)?\s*[\d,.]+.*successful""",
+        """(?:Payment of|You have (?:successfully )?(?:purchased|paid|bought)).*(?:successful|completed|New balance|Bal)""",
         RegexOption.IGNORE_CASE
     )
 
     private val OFFICIAL_TXN_REF = Regex(
-        """\b(?:TID|Txn\.?\s*ID|Transaction\s*ID|Financial\s*Transaction\s*Id)\s*:?\s*[A-Za-z0-9._-]{4,}\b""",
+        """\b(?:TID|Txn\.?\s*ID|Trans(?:action)?\.?\s*ID|Financial\s*Transaction\s*Id)\s*:?\s*[A-Za-z0-9._-]{4,}\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val OFFICIAL_BALANCE_CHECK = Regex(
-        """\b(?:available\s+|your\s+)?(?:Airtel\s+Money|MTN\s+Mobile\s+Money|Mobile\s+Money)\s+(?:account\s+|available\s+)?balance\s+is\s+(?:ZMW|K)?\s*[\d,.]+""",
+        """\b(?:(?:available|current|new|your)\s+)*(?:Airtel\s+Money|MTN\s+Mobile\s+Money|MTN\s+MoMo|Mobile\s+Money|MoMo)\s+(?:account\s+|wallet\s+|available\s+|current\s+|new\s+)?bal(?:ance)?\s*(?:is(?:\s+now)?|[:=-])\s*(?:ZMW|ZMK|K)?\s*[\d,]+(?:\.\d+)?""",
         RegexOption.IGNORE_CASE
     )
 
     private val CONFIRMED_ACTION_VERB = Regex(
-        """\b(received|credited|sent|transferred|paid|payment of|withdrawn|cash out|cash deposit|loan repayment|reversal|reversed|txn failed|transaction failed)\b""",
+        """\b(received|credited|sent|transferred|transfer of|paid|payment of|withdrawn|cash out|cash deposit|deposit of|loan repayment|reversal|reversed|purchased|bought|airtime purchase|bundle purchase|wallet to bank|bank to wallet|settled|txn failed|transaction failed)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val CURRENCY_AMOUNT = Regex(
-        """(?:ZMW|K)\s*[\d,.]+|[\d,.]+\s*(?:ZMW|K)""",
+        """(?:ZMW|ZMK|K)\s*[\d,.]+|[\d,.]+\s*(?:ZMW|ZMK|K)""",
         RegexOption.IGNORE_CASE
     )
 
     private val MOBILE_MONEY_EVIDENCE = Regex(
-        """\b(airtel\s*money|mtn\s*(?:mobile\s*money|momo)|mobile\s*money|mnowallet|airtel\s*nfs|nasova|fikiliza|financial\s*transaction\s*id|\*115#|yello)\b|\b(?:MP|LN|XX|RV)\d{6}\.\d{4}\.[A-Za-z0-9]+\b|\bAT\d{5,}\b""",
+        """\b(airtel\s*money|mtn\s*(?:mobile\s*money|momo)|mobile\s*money|mnowallet|airtel\s*nfs|nasova|fikiliza|financial\s*transaction\s*id|\*115#|yello)\b|\b(?:MP|LN|XX|RV|AT|CO|BK)\d{6}\.\d{4}\.[A-Za-z0-9]+\b|\bAT\d{5,}\b""",
         RegexOption.IGNORE_CASE
     )
+
+    fun normalizeSms(body: String): String {
+        return body.replace("\r", " ")
+            .replace("\n", " ")
+            .replace("\t", " ")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+    }
+
+    fun cleanReference(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return raw.trim().trimEnd('.', ',', ':', ';', ')', ']', ' ')
+            .takeIf { it.isNotBlank() }
+    }
+
+    fun isSecurityOrOtp(body: String): Boolean {
+        return NON_TXN_OTP_OR_SECURITY.containsMatchIn(normalizeSms(body))
+    }
+
+    fun isPromotionalOrSpam(body: String): Boolean {
+        val normalized = normalizeSms(body)
+        if (!NON_TXN_PROMO_OR_MARKETING.containsMatchIn(normalized)) return false
+        val hasConfirmedPurchase = CONFIRMED_PAYMENT_PURCHASE_MARKERS.containsMatchIn(normalized) &&
+            OFFICIAL_TXN_REF.containsMatchIn(normalized)
+        return !hasConfirmedPurchase
+    }
+
+    fun hasTransactionReference(body: String): Boolean {
+        return OFFICIAL_TXN_REF.containsMatchIn(normalizeSms(body))
+    }
+
+    fun hasFinancialAction(body: String): Boolean {
+        return CONFIRMED_ACTION_VERB.containsMatchIn(normalizeSms(body))
+    }
+
+    fun hasCurrencyAmount(body: String): Boolean {
+        return CURRENCY_AMOUNT.containsMatchIn(normalizeSms(body))
+    }
 
     /**
      * Returns true when an SMS is definitely NOT a completed/failed mobile-money
      * financial transaction or official wallet balance update.
      */
     fun isNonTransactionalMessage(sender: String?, body: String): Boolean {
-        val normalized = body.replace("\r", " ").replace("\n", " ").trim()
-        if (normalized.isBlank()) return true
+        val normalized = normalizeSms(body)
+        if (normalized.length < 15) return true
+
+        val trimmedSender = (sender ?: "").trim()
+        if (trimmedSender.isNotBlank() &&
+            NON_MOMO_INSTITUTION_SENDER.matches(trimmedSender) &&
+            !MOBILE_MONEY_EVIDENCE.containsMatchIn(normalized)
+        ) {
+            return true
+        }
 
         if (NON_TXN_OTP_OR_SECURITY.containsMatchIn(normalized)) return true
         if (NON_TXN_PENDING_OR_REQUEST.containsMatchIn(normalized)) return true
         if (NON_TXN_LOAN_OFFER_OR_REMINDER.containsMatchIn(normalized)) return true
         if (NON_TXN_CARRIER_USAGE_OR_EXPIRY.containsMatchIn(normalized)) return true
 
-        // Marketing/promo check (exempting confirmed receipt messages with ref & payment confirmation)
-        if (NON_TXN_PROMO_OR_MARKETING.containsMatchIn(normalized)) {
-            val hasConfirmedPurchase = CONFIRMED_PAYMENT_PURCHASE_MARKERS.containsMatchIn(normalized) &&
-                OFFICIAL_TXN_REF.containsMatchIn(normalized)
-            if (!hasConfirmedPurchase) return true
-        }
+        if (isPromotionalOrSpam(normalized)) return true
 
         // Official mobile money balance checks are valid balance updates
         if (OFFICIAL_BALANCE_CHECK.containsMatchIn(normalized)) {
@@ -122,30 +171,172 @@ object SmsMessageClassifier {
     }
 
     fun hasConfirmedFallbackSignal(body: String): Boolean {
-        if (isNonTransactionalMessage(null, body)) return false
-        return OFFICIAL_TXN_REF.containsMatchIn(body) && CONFIRMED_ACTION_VERB.containsMatchIn(body)
+        val normalized = normalizeSms(body)
+        if (isNonTransactionalMessage(null, normalized)) return false
+        return OFFICIAL_TXN_REF.containsMatchIn(normalized) && CONFIRMED_ACTION_VERB.containsMatchIn(normalized)
     }
 
-    fun extractOptionalBalanceMinor(normalized: String): Long? {
+    private const val SAFE_TID_CAPTURE = "([A-Za-z0-9_-]+(?:\\.(?=[A-Za-z0-9_-]*\\d)[A-Za-z0-9_-]+)*)"
+
+    fun extractTransactionReference(normalized: String): String? {
         val p = Pattern.compile(
-            "(?:Your (?:new|available) balance(?: is)?|New balance|Airtel Money bal is|Your bal is|Balance|Bal)\\s*(?:is\\s*)?:?\\s*(?:ZMW|K)?\\s*([\\d,.]+)\\s*(?:ZMW|K)?",
+            "(?:Financial\\s+Transaction\\s+Id|Transaction\\s+ID|Trans\\.?\\s*ID|Txn\\.?\\s*ID|TID)\\s*:?\\s*$SAFE_TID_CAPTURE",
             Pattern.CASE_INSENSITIVE
         )
         val m = p.matcher(normalized)
-        if (m.find()) {
-            val minor = Money.parseToMinor(m.group(1))
-            if (minor >= 0L) return minor
+        return if (m.find()) cleanReference(m.group(1)) else null
+    }
+
+    fun extractLastTransactionReference(normalized: String): String? {
+        val p = Pattern.compile(
+            "(?:Financial\\s+Transaction\\s+Id|Transaction\\s+ID|Trans\\.?\\s*ID|Txn\\.?\\s*ID|TID)\\s*:?\\s*$SAFE_TID_CAPTURE",
+            Pattern.CASE_INSENSITIVE
+        )
+        val m = p.matcher(normalized)
+        var last: String? = null
+        while (m.find()) {
+            val candidate = cleanReference(m.group(1))
+            if (!candidate.isNullOrBlank()) {
+                last = candidate
+            }
         }
+        return last
+    }
+
+    private val NON_WALLET_BALANCE_PREFIX_GUARD = Regex(
+        """\b(?:airtime|data|bundle|talktime|main(?:\s+account)?|loan|credit|insufficient|minimum|opening|initial|previous|old|not)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractOptionalBalanceMinor(normalized: String): Long? {
+        val labelPrefix =
+            "(?:Your\\s+(?:(?:new|available|current|closing|updated|remaining)\\s+)*(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*" +
+                "|(?:New|Available|Avail\\.?|Avl\\.?|Current|Curr\\.?|Cur\\.?|Closing|Updated|Remaining|Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|Account|Wallet)\\s+(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*)?" +
+                "bal(?:ance)?(?:\\s+after\\s+(?:this\\s+)?(?:transaction|txn))?(?:\\s+(?:is(?:\\s+now)?|of))?\\s*(?:[:=.-]\\s*)?"
+
+        val currencyPatterns = listOf(
+            "$labelPrefix(?:ZMW|ZMK|K)\\s*([\\d,]+(?:\\.\\d+)?)",
+            "$labelPrefix([\\d,]+(?:\\.\\d+)?)\\s*(?:ZMW|ZMK|K)\\b"
+        )
+        for (regex in currencyPatterns) {
+            val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
+            while (m.find()) {
+                val contextBefore = normalized.substring(maxOf(0, m.start() - 32), m.start())
+                if (NON_WALLET_BALANCE_PREFIX_GUARD.containsMatchIn(contextBefore)) continue
+                val rawNum = m.group(1)?.replace(",", "")?.trim()?.trimEnd('.')
+                if (!rawNum.isNullOrBlank() && rawNum.toDoubleOrNull() != null) {
+                    val minor = Money.parseToMinor(rawNum)
+                    if (minor >= 0L) return minor
+                }
+            }
+        }
+
+        // Fallback when SMS omits currency symbol on the balance clause (e.g., "Your new balance is 143.26.")
+        val explicitSeparatorLabelPrefix =
+            "(?:Your\\s+(?:(?:new|available|current|closing|updated|remaining)\\s+)*(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*" +
+                "|(?:New|Available|Avail\\.?|Avl\\.?|Current|Curr\\.?|Cur\\.?|Closing|Updated|Remaining|Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|Account|Wallet)\\s+(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*)?" +
+                "bal(?:ance)?(?:\\s+after\\s+(?:this\\s+)?(?:transaction|txn))?(?:\\s+is(?:\\s+now)?|\\s*[:=])\\s*" +
+                "([\\d,]+(?:\\.\\d{1,2})?)(?=\\s*(?:[.,;!?]|$|\\b(?:TID|Txn|Trans|Financial|Date|Ref|Fee|Thank|Please|Dial)\\b))"
+        val mNoCurrency = Pattern.compile(explicitSeparatorLabelPrefix, Pattern.CASE_INSENSITIVE).matcher(normalized)
+        while (mNoCurrency.find()) {
+            val contextBefore = normalized.substring(maxOf(0, mNoCurrency.start() - 32), mNoCurrency.start())
+            if (NON_WALLET_BALANCE_PREFIX_GUARD.containsMatchIn(contextBefore)) continue
+            val rawNum = mNoCurrency.group(1)?.replace(",", "")?.trim()?.trimEnd('.')
+            if (!rawNum.isNullOrBlank() && rawNum.toDoubleOrNull() != null) {
+                val minor = Money.parseToMinor(rawNum)
+                if (minor >= 0L) return minor
+            }
+        }
+
         return null
     }
 
     fun extractOptionalFeeMinor(normalized: String): Long {
-        val p = Pattern.compile(
-            "(?:Fee|Charge)\\s*:?\\s*(?:ZMW|K)?\\s*([\\d,.]+)\\s*(?:ZMW|K)?",
+        val patterns = listOf(
+            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Charges?|Fee)\\s*:?\\s*(?:ZMW|K)\\s*([\\d,.]+)",
+            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Charges?|Fee)\\s*:?\\s*([\\d,.]+)\\s*(?:ZMW|K)"
+        )
+        for (regex in patterns) {
+            val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
+            if (m.find()) {
+                return Money.parseToMinor(m.group(1)).coerceAtLeast(0L)
+            }
+        }
+        return 0L
+    }
+
+    fun extractOptionalDate(normalized: String): Long? {
+        val dateCandidatePatterns = listOf(
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?)",
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2})",
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{2}[/-]\\d{2}[/-]\\d{2,4}(?:\\s+\\d{2}:\\d{2}(?::\\d{2})?)?)",
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{1,2}-[A-Za-z]{3,9}-\\d{2,4}(?:\\s+\\d{2}:\\d{2}(?::\\d{2})?)?)",
+            "\\b(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?)\\b"
+        )
+        for (regex in dateCandidatePatterns) {
+            val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
+            if (m.find()) {
+                val parsed = parseDateOrNull(m.group(1))
+                if (parsed != null) return parsed
+            }
+        }
+        return null
+    }
+
+    fun splitTrailingDate(raw: String?): Pair<String, Long?> {
+        if (raw.isNullOrBlank()) return "" to null
+        val trimmed = raw.trim().trimEnd('.')
+        val trailingDateRegex = Pattern.compile(
+            "^(.*?)\\s+(?:at\\s+on|on|at)\\s+(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,3})?)?|\\d{2}[/-]\\d{2}[/-]\\d{2,4}(?:\\s+\\d{2}:\\d{2}(?::\\d{2})?)?|\\d{1,2}-[A-Za-z]{3,9}-\\d{2,4}(?:\\s+\\d{2}:\\d{2}(?::\\d{2})?)?)\\s*$",
             Pattern.CASE_INSENSITIVE
         )
-        val m = p.matcher(normalized)
-        return if (m.find()) Money.parseToMinor(m.group(1)).coerceAtLeast(0L) else 0L
+        val m = trailingDateRegex.matcher(trimmed)
+        if (m.find()) {
+            val cleanText = m.group(1)?.trim()?.trimEnd('.') ?: trimmed
+            val parsedDate = parseDateOrNull(m.group(2))
+            if (parsedDate != null) {
+                return cleanText to parsedDate
+            }
+        }
+        return trimmed to null
+    }
+
+    fun categorizeMerchantOrDescription(
+        merchantOrCounterparty: String?,
+        description: String? = null,
+        defaultCategory: String = "Merchant Payment"
+    ): String {
+        val combined = listOfNotNull(merchantOrCounterparty, description).joinToString(" ").lowercase(Locale.ENGLISH)
+        return when {
+            combined.contains("zesco") || combined.contains("lwsc") || combined.contains("nwsc") ||
+                combined.contains("kwsc") || combined.contains("swsc") || combined.contains("water") ||
+                combined.contains("sewerage") || combined.contains("electricity") || combined.contains("power") ||
+                combined.contains("prepaid") || combined.contains("dstv") || combined.contains("multichoice") ||
+                combined.contains("gotv") || combined.contains("topstar") || combined.contains("zuku") ||
+                combined.contains("starlink") || combined.contains("liquid") -> "Utility Bills"
+            combined.contains("data") || combined.contains("bundle") || combined.contains("internet") ||
+                combined.contains("wifi") || combined.contains("fibre") || combined.contains("gb/") ||
+                combined.contains("mb/") -> "Internet & Data Bundles"
+            combined.contains("airtime") || combined.contains("talktime") || combined.contains("recharge") ||
+                combined.contains("topup") || combined.contains("top-up") -> "Airtime"
+            combined.contains("loan") || combined.contains("nasova") || combined.contains("fikiliza") ||
+                combined.contains("kongola") || combined.contains("siliza") -> "Loan Repayment"
+            combined.contains("shoprite") || combined.contains("pick n pay") || combined.contains("picknpay") ||
+                combined.contains("choppies") || combined.contains("spar") || combined.contains("melissa") ||
+                combined.contains("cheers") || combined.contains("supermarket") || combined.contains("grocery") -> "Groceries & Shopping"
+            combined.contains("hungry lion") || combined.contains("kfc") || combined.contains("debonairs") ||
+                combined.contains("steers") || combined.contains("galitos") || combined.contains("nandos") ||
+                combined.contains("pizza") || combined.contains("restaurant") || combined.contains("cafe") -> "Food & Dining"
+            combined.contains("total") || combined.contains("puma") || combined.contains("engen") ||
+                combined.contains("rubis") || combined.contains("mount meru") || combined.contains("fuel") ||
+                combined.contains("petrol") || combined.contains("diesel") || combined.contains("yango") ||
+                combined.contains("ulendo") || combined.contains("toll") -> "Transport & Fuel"
+            combined.contains("clinic") || combined.contains("hospital") || combined.contains("pharmacy") ||
+                combined.contains("chemist") || combined.contains("medical") -> "Healthcare"
+            combined.contains("school") || combined.contains("university") || combined.contains("unza") ||
+                combined.contains("cbu") || combined.contains("college") || combined.contains("tuition") -> "Education"
+            else -> defaultCategory
+        }
     }
 
     fun parseDateOrNull(raw: String?): Long? {
@@ -154,15 +345,26 @@ object SmsMessageClassifier {
             "yyyy-MM-dd'T'HH:mm:ss.SSS",
             "yyyy-MM-dd'T'HH:mm:ss",
             "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm",
             "dd/MM/yyyy HH:mm:ss",
+            "dd/MM/yyyy HH:mm",
             "dd-MM-yyyy HH:mm:ss",
+            "dd-MM-yyyy HH:mm",
+            "dd/MM/yy HH:mm:ss",
+            "dd/MM/yy HH:mm",
+            "dd-MMMM-yyyy HH:mm:ss",
             "dd-MMMM-yyyy",
+            "dd-MMM-yyyy HH:mm:ss",
+            "dd-MMM-yyyy HH:mm",
             "dd-MMM-yyyy",
+            "dd-MMM-yy HH:mm:ss",
+            "dd-MMM-yy",
             "yyyy-MM-dd",
             "dd/MM/yyyy",
-            "dd-MM-yyyy"
+            "dd-MM-yyyy",
+            "dd/MM/yy"
         )
-        val trimmed = raw.trim()
+        val trimmed = raw.trim().trimEnd('.', ',')
         for (format in formats) {
             try {
                 val sdf = SimpleDateFormat(format, Locale.ENGLISH).apply { isLenient = false }

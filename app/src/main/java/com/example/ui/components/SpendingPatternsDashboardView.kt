@@ -146,10 +146,12 @@ fun SpendingPatternsDashboardView(
     // Excludes incoming money, failed items, and internal transfers between user's own accounts
     val thirtyDayOutflows = remember(transactions) {
         transactions.filter {
+            val isPosted = it.status == "SUCCESSFUL" || it.status == "REVERSED"
             it.transactionDate in thirtyDaysAgo..now &&
-                    it.direction == "DEBIT" &&
-                    it.status != "FAILED" &&
-                    !it.isInternalTransfer
+                isPosted &&
+                it.direction == "DEBIT" &&
+                !it.isInternalTransfer &&
+                it.transactionType !in listOf("LOAN_REPAYMENT", "REVERSAL", "REFUND")
         }
     }
 
@@ -1235,7 +1237,7 @@ private fun CategoryBreakdownCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             // Carrier Split Indicator (Airtel vs MTN within this category)
-            val sum = (item.airtelAmount + item.mtnAmount + item.cashAmount).coerceAtLeast(1.0)
+            val sum = (item.airtelAmount + item.mtnAmount).coerceAtLeast(1.0)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1257,14 +1259,6 @@ private fun CategoryBreakdownCard(
                             .weight((item.mtnAmount / sum).toFloat())
                             .height(4.dp)
                             .background(MtnYellow)
-                    )
-                }
-                if (item.cashAmount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .weight((item.cashAmount / sum).toFloat())
-                            .height(4.dp)
-                            .background(Color(0xFF10B981))
                     )
                 }
             }

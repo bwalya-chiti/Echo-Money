@@ -178,7 +178,7 @@ fun DailyClosingReportScreen(
                 FlowMetricCard(
                     title = "Total Spent",
                     amountMinor = statement.actualExpenditureMinor,
-                    subtitle = "Purchases & bills",
+                    subtitle = "Bills, purchases & cash out",
                     isNegativeBad = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -225,7 +225,7 @@ fun DailyClosingReportScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = ObsidianDivider)
 
                     BreakdownRow("Money Spent", statement.actualExpenditureMinor, isCredit = false)
-                    BreakdownRow("Cash Withdrawn", statement.cashWithdrawalsMinor, isCredit = false, isSpecial = true)
+                    BreakdownRow("Cash Withdrawn (Included Above)", statement.cashWithdrawalsMinor, isCredit = false, isSpecial = true)
                     BreakdownRow("Loan Repayments", statement.loanRepaymentsMinor, isCredit = false, isSpecial = true)
                     BreakdownRow("Mobile Money Fees", statement.feesMinor, isCredit = false)
 
@@ -260,7 +260,7 @@ fun DailyClosingReportScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "• Cash withdrawals move money from mobile money into Cash in Hand instead of counting as spending.\n" +
+                        text = "• Cash withdrawals are counted as spent immediately when withdrawn from mobile money.\n" +
                             "• Loans received are tracked separately so they don't inflate your income.\n" +
                             "• Transfers between your wallets are excluded from income and spending totals.",
                         color = MutedSilver,
