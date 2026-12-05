@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
@@ -120,6 +122,7 @@ fun BackupRestoreScreen(
     onInspectBackup: suspend (InputStream, String) -> Result<BackupInspection>,
     onRestoreBackup: (InputStream, String, RestoreMode) -> Unit,
     onDeleteBackup: (String) -> Unit,
+    onDeleteAllLocalBackups: () -> Unit = {},
     onUpdateAutoBackupSchedule: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -135,6 +138,7 @@ fun BackupRestoreScreen(
     var selectedRestoreMode by remember { mutableStateOf(RestoreMode.FULL_REPLACE) }
 
     var deleteConfirmPath by remember { mutableStateOf<String?>(null) }
+    var showDeleteAllConfirm by remember { mutableStateOf(false) }
 
     // SAF Document Launchers
     var exportPasswordToSave by remember { mutableStateOf("") }
@@ -450,6 +454,19 @@ fun BackupRestoreScreen(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
+                        if (state.localBackups.isNotEmpty()) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { showDeleteAllConfirm = true },
+                                modifier = Modifier.testTag("delete_all_backups_button")
+                            ) {
+                                Text(
+                                    "Delete All",
+                                    color = RestrainedRed,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -637,6 +654,38 @@ fun BackupRestoreScreen(
             containerColor = ObsidianDialogSurface
         )
     }
+
+    // DELETE ALL CONFIRMATION DIALOG
+    if (showDeleteAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllConfirm = false },
+            title = { Text("Delete All Backups?", color = OffWhite) },
+            text = {
+                Text(
+                    "Remove all ${state.localBackups.size} saved backup files from this phone? Your current app data will not be affected.",
+                    color = MutedSilver,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteAllLocalBackups()
+                        showDeleteAllConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RestrainedRed)
+                ) {
+                    Text("Delete All")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeleteAllConfirm = false }) {
+                    Text("Cancel", color = MutedSilver)
+                }
+            },
+            containerColor = ObsidianDialogSurface
+        )
+    }
 }
 
 @Composable
@@ -794,7 +843,10 @@ fun CreateBackupDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     "Choose a password to protect your backup file.",
                     color = MutedSilver,
@@ -881,7 +933,10 @@ fun CreateBackupDialog(
             }
         },
         confirmButton = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Button(
                     onClick = {
                         if (password.length < 4) {
@@ -893,7 +948,9 @@ fun CreateBackupDialog(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
                 ) {
                     Text("Save on This Phone")
                 }
@@ -908,16 +965,22 @@ fun CreateBackupDialog(
                             onConfirmExport(password)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight)
                 ) {
                     Text("Save to Phone / Drive")
                 }
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text("Cancel", color = MutedSilver)
+
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text("Cancel", color = MutedSilver)
+                }
             }
         },
         containerColor = ObsidianDialogSurface

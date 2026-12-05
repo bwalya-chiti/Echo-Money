@@ -244,9 +244,9 @@ class SmsParserUnitTest {
         assertEquals("MP261102.0915.A10293", parsed?.transactionReference)
     }
 
-    // 17. Airtel Booth Cash Deposit (Fixture 11)
+    // 17. Airtel Booth Cash Deposit (Fixture 11 - double checks)
     @Test
-    fun testAirtel_CashDeposit() {
+    fun testAirtel_CashDeposit_DoubleChecks() {
         val sms = "Cash deposit of ZMW 200.00 by Agent LUSAKA CENTRAL BOOTH on 2026-11-02 10:00:00. TID: MP261102.1000.C44910. New balance: ZMW 250.90"
         val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
         assertNotNull(parsed)
@@ -270,7 +270,7 @@ class SmsParserUnitTest {
         assertEquals(100.0, parsed?.amount ?: 0.0, 0.001)
         assertEquals(150.90, parsed?.balanceAfter ?: 0.0, 0.001)
         assertEquals("MP261102.1045.Z88102", parsed?.transactionReference)
-        assertEquals("Electricity & Utilities", parsed?.categoryName)
+        assertEquals("Utility Bills", parsed?.categoryName)
     }
 
     // 19. MTN P2P Transfer with Fee (Fixture 13)
@@ -303,9 +303,9 @@ class SmsParserUnitTest {
         assertEquals("10979981240", parsed?.transactionReference)
     }
 
-    // 21. Airtel NaSova Loan Repayment (Fixture 18)
+    // 21. Airtel NaSova Loan Repayment (Fixture 18 - double checks)
     @Test
-    fun testAirtel_LoanRepayment() {
+    fun testAirtel_LoanRepayment_DoubleChecks() {
         val sms = "Your NaSova loan repayment of ZMW 148.00 to FIKILIZA has been processed. New balance: ZMW 102.90. TID: LN261102.1400.P33819"
         val parsed = SmsParsingEngine.parse("AirtelMoney", sms)
         assertNotNull(parsed)

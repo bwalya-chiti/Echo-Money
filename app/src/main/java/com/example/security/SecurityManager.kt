@@ -54,6 +54,16 @@ class SecurityManager(context: Context) {
             .apply()
     }
 
+    fun isDashboardGated(): Boolean {
+        return prefs.getBoolean(KEY_DASHBOARD_GATED, false)
+    }
+
+    fun setDashboardGated(enabled: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_DASHBOARD_GATED, enabled)
+            .apply()
+    }
+
     fun unlockWithBiometrics(): Boolean {
         _isLocked.value = false
         return true
@@ -90,5 +100,6 @@ class SecurityManager(context: Context) {
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
+        private const val KEY_DASHBOARD_GATED = "dashboard_gated"
     }
 }
