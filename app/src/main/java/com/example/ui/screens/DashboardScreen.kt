@@ -63,6 +63,7 @@ import com.example.ui.components.EmptyStateGlassCard
 import com.example.ui.components.FilterChipItem
 import com.example.ui.components.GlassBox
 import com.example.ui.components.MetricTile
+import com.example.ui.components.MonthlySpendingSummaryCard
 import com.example.ui.components.TransactionRowCard
 import com.example.ui.theme.AirtelRed
 import com.example.ui.theme.CashTeal
@@ -668,6 +669,15 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+
+            // Monthly Spending & Transactions Summary Chart
+            item {
+                MonthlySpendingSummaryCard(
+                    transactions = state.transactions,
+                    isBalancesHidden = isBalancesHidden,
+                    onOpenFullChart = onOpenSpendingBreakdown
+                )
             }
 
             // Recent Transactions Header
