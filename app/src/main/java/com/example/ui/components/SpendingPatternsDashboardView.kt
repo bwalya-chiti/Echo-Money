@@ -291,7 +291,10 @@ fun SpendingPatternsDashboardView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -307,33 +310,41 @@ fun SpendingPatternsDashboardView(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "30-DAY SPENDING",
                                 color = SoftWhite,
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Black,
-                                letterSpacing = 0.5.sp
+                                letterSpacing = 0.4.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "PATTERNS",
                                 color = ElectricIndigoLight,
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Black,
-                                letterSpacing = 0.5.sp
+                                letterSpacing = 0.4.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Text(
                             text = "Interactive breakdown of category outflows",
                             color = MutedSilver,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Mode Indicator Pill
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Mode Indicator Pill (strictly single-line so it never compresses vertically)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -350,10 +361,12 @@ fun SpendingPatternsDashboardView(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "Active Visualizer",
+                            text = "30D Live",
                             color = ElectricIndigoLight,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -368,23 +381,46 @@ fun SpendingPatternsDashboardView(
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0x800B2940))
                     .border(1.dp, GlassBorderDefault, RoundedCornerShape(14.dp))
-                    .padding(vertical = 10.dp, horizontal = 12.dp),
+                    .padding(vertical = 10.dp, horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1.05f)) {
                     Text("Total Outflow", color = SubtleGrey, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("ZMW ${"%,.2f".format(total30DaySpending)}", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "K ${"%,.2f".format(total30DaySpending)}",
+                        color = SoftWhite,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color(0x22FFFFFF)))
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                    Text("Daily Average", color = SubtleGrey, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("ZMW ${"%,.2f".format(dailyAverage)}", color = NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(modifier = Modifier.width(1.dp).height(26.dp).background(Color(0x22FFFFFF)))
+                Column(modifier = Modifier.weight(0.95f).padding(horizontal = 6.dp)) {
+                    Text("Daily Avg", color = SubtleGrey, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "K ${"%,.2f".format(dailyAverage)}",
+                        color = NeonCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color(0x22FFFFFF)))
-                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                Box(modifier = Modifier.width(1.dp).height(26.dp).background(Color(0x22FFFFFF)))
+                Column(modifier = Modifier.weight(1.2f).padding(start = 6.dp), horizontalAlignment = Alignment.End) {
                     Text("Top Category", color = SubtleGrey, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(topCategory?.name ?: "None", color = ElectricIndigoLight, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = topCategory?.name ?: "None",
+                        color = ElectricIndigoLight,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.End,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 

@@ -80,6 +80,52 @@ class TransactionRepository(private val database: AppDatabase) {
         }
     }
 
+    /**
+     * When a wallet has never been manually reconciled (openingBalanceMinor == 0 and reconciledAt == null)
+     * and every anchored SMS in history forms a clean, gap-free mathematical chain, automatically sets the
+     * implied starting balance before the oldest SMS so the calculated balance matches the latest SMS cleanly.
+     */
+    suspend fun autoCalibrateOpeningBalancesIfClean(): Int = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val allTxns = transactionDao.getAllTransactions()
+                var calibratedCount = 0
+                val now = System.currentTimeMillis()
+                for (provider in listOf("AIRTEL", "MTN")) {
+                    val acc = accountDao.getAccountByProvider(provider) ?: continue
+                    val reported = acc.lastReportedBalanceMinor ?: continue
+                    if (acc.openingBalanceMinor != 0L || acc.reconciledAt != null) continue
+
+                    val report = ReconciliationEngine.analyzeWalletIntegrity(
+                        provider = provider,
+                        openingBalanceMinor = acc.openingBalanceMinor,
+                        lastReportedBalanceMinor = reported,
+                        transactions = allTxns
+                    )
+                    val impliedOpening = report.impliedOpeningFromLatestSmsMinor ?: continue
+                    if (!report.hasChainGaps && report.anchoredTransactionCount > 0 && impliedOpening >= 0L) {
+                        accountDao.updateOpeningBalanceMinor(provider, impliedOpening)
+                        accountDao.markReconciledMinor(provider, reported, now)
+                        discrepancyDao.resolveAllForProvider(
+                            provider,
+                            "Auto-calibrated opening balance to ${Money.format(impliedOpening)} from clean SMS history"
+                        )
+                        auditEventDao.insertAuditEvent(
+                            AuditEvent(
+                                eventType = "AUTO_OPENING_CALIBRATED",
+                                recordTable = "accounts",
+                                recordId = acc.id,
+                                details = "Initialized $provider starting balance to ${Money.format(impliedOpening)} across ${report.postedTransactionCount} verified SMS"
+                            )
+                        )
+                        calibratedCount++
+                    }
+                }
+                calibratedCount
+            }
+        }
+    }
+
     suspend fun updateOpeningBalance(provider: String, balance: Double) =
         updateOpeningBalanceMinor(provider, Money.fromZmw(balance))
 

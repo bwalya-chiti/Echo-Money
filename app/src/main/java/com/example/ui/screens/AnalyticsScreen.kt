@@ -56,6 +56,7 @@ import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.SubtleGrey
 import com.example.ui.viewmodel.FilterPeriod
 import com.example.ui.viewmodel.UiState
+import kotlin.math.roundToInt
 
 @Composable
 fun AnalyticsScreen(
@@ -158,9 +159,13 @@ fun AnalyticsScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(14.dp))
+                        val airtelPct = if (airtelSpending + mtnSpending > 0.0) {
+                            ((airtelSpending / (airtelSpending + mtnSpending)) * 100.0).roundToInt().coerceIn(0, 100)
+                        } else 0
+                        val mtnPct = if (mtnSpending > 0.0) (100 - airtelPct).coerceIn(0, 100) else 0
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            CarrierStatItem("Airtel Money", airtelSpending, (airtelSpending / sum * 100).toInt(), AirtelRed)
-                            CarrierStatItem("MTN MoMo", mtnSpending, (mtnSpending / sum * 100).toInt(), MtnYellow)
+                            CarrierStatItem("Airtel Money", airtelSpending, airtelPct, AirtelRed)
+                            CarrierStatItem("MTN MoMo", mtnSpending, mtnPct, MtnYellow)
                         }
                     }
                 }

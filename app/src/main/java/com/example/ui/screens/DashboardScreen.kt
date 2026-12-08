@@ -114,7 +114,7 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("dashboard_screen"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Top Header

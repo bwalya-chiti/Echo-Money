@@ -293,71 +293,79 @@ fun MonthlySpendingSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Monthly Spending Summary",
-                        color = SoftWhite,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val subtitleText = when {
-                        selectedPoint != null -> {
-                            val amtText = if (isBalancesHidden) "ZMW ••••" else "ZMW ${"%,.2f".format(selectedPoint.spendingAmount)}"
-                            "${selectedPoint.fullLabel} • ${selectedPoint.transactionCount} txns • $amtText"
-                        }
-                        else -> {
-                            "$monthCount months • $totalTransactions total txn${if (totalTransactions == 1) "" else "s"} • Tap bar"
-                        }
-                    }
-                    Text(
-                        text = subtitleText,
-                        color = if (selectedPoint != null) NeonCyan else MutedSilver,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "Monthly Spending Summary",
+                    color = SoftWhite,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                IconButton(
+                    onClick = onOpenFullChart,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ObsidianGlassChip)
+                        .border(1.dp, GlassBorderDefault, RoundedCornerShape(10.dp))
+                        .testTag("monthly_summary_expand_button")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ElectricIndigo.copy(alpha = 0.18f))
-                            .border(1.dp, ElectricIndigo.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = if (isBalancesHidden) "K ••••" else "K ${"%,.0f".format(totalSpending)}",
-                            color = ElectricIndigoLight,
-                            fontFamily = MonoFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open full spending breakdown",
+                        tint = ElectricIndigoLight,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val subtitleText = when {
+                    selectedPoint != null -> {
+                        val amtText = if (isBalancesHidden) "ZMW ••••" else "ZMW ${"%,.2f".format(selectedPoint.spendingAmount)}"
+                        "${selectedPoint.fullLabel} • ${selectedPoint.transactionCount} txns • $amtText"
                     }
-                    IconButton(
-                        onClick = onOpenFullChart,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ObsidianGlassChip)
-                            .border(1.dp, GlassBorderDefault, RoundedCornerShape(10.dp))
-                            .testTag("monthly_summary_expand_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = "Open full spending breakdown",
-                            tint = ElectricIndigoLight,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    else -> {
+                        "${monthCount}M • $totalTransactions txn${if (totalTransactions == 1) "" else "s"} • Tap a bar"
                     }
+                }
+                Text(
+                    text = subtitleText,
+                    color = if (selectedPoint != null) NeonCyan else MutedSilver,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ElectricIndigo.copy(alpha = 0.18f))
+                        .border(1.dp, ElectricIndigo.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isBalancesHidden) "K ••••" else "K ${"%,.0f".format(totalSpending)}",
+                        color = ElectricIndigoLight,
+                        fontFamily = MonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
@@ -452,13 +460,14 @@ fun MonthlySpendingSummaryCard(
                 val maxTxnCount = (points.maxOfOrNull { it.transactionCount } ?: 1).coerceAtLeast(1)
 
                 val scrollState = rememberScrollState()
-                LaunchedEffect(monthCount, points.size) {
-                    scrollState.scrollTo(scrollState.maxValue)
+                LaunchedEffect(monthCount, points.size, scrollState.maxValue) {
+                    if (scrollState.maxValue > 0) {
+                        scrollState.scrollTo(scrollState.maxValue)
+                    }
                 }
 
                 val yAxisWidth = 44.dp
                 val chartHeight = 186.dp
-                val labelHeight = 36.dp
 
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val plotAvailableWidth = (maxWidth - yAxisWidth).coerceAtLeast(180.dp)
@@ -706,8 +715,8 @@ fun MonthlySpendingSummaryCard(
                             Row(
                                 modifier = Modifier
                                     .width(computedPlotWidth)
-                                    .height(labelHeight),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .defaultMinSize(minHeight = 38.dp),
+                                verticalAlignment = Alignment.Top
                             ) {
                                 points.forEachIndexed { index, point ->
                                     val isSelected = selectedIndex == index
@@ -718,7 +727,7 @@ fun MonthlySpendingSummaryCard(
                                             .clickable {
                                                 selectedIndex = if (selectedIndex == index) -1 else index
                                             }
-                                            .padding(vertical = 2.dp)
+                                            .padding(vertical = 3.dp)
                                             .testTag("monthly_bar_label_$index"),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
@@ -726,6 +735,7 @@ fun MonthlySpendingSummaryCard(
                                             text = point.shortLabel,
                                             color = if (isSelected) SoftWhite else MutedSilver,
                                             fontSize = 9.sp,
+                                            lineHeight = 11.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             textAlign = TextAlign.Center,
                                             maxLines = 1,
@@ -736,6 +746,7 @@ fun MonthlySpendingSummaryCard(
                                             color = if (isSelected) NeonCyan else SubtleGrey,
                                             fontFamily = MonoFontFamily,
                                             fontSize = 8.sp,
+                                            lineHeight = 10.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                             maxLines = 1
                                         )
@@ -761,8 +772,8 @@ fun MonthlySpendingSummaryCard(
                             MonthlyLegendItem("Other", CashTeal)
                         }
                         val avgLabel = if (isBalancesHidden) "Avg (••••)" else "Avg (${formatMonthlyCompactMoney(avgMonthlySpending)})"
-                        MonthlyLegendItem(avgLabel, ElectricIndigoLight)
-                        MonthlyLegendItem("Txns ($totalTransactions)", NeonCyan)
+                        MonthlyLegendItem(avgLabel, ElectricIndigoLight, isDashedLine = true)
+                        MonthlyLegendItem("Txns ($totalTransactions)", NeonCyan, isTrendLine = true)
                     } else {
                         MonthlyLegendItem(
                             if (isBalancesHidden) "Money In" else "In (${formatMonthlyCompactMoney(totalIncome)})",
@@ -772,7 +783,7 @@ fun MonthlySpendingSummaryCard(
                             if (isBalancesHidden) "Money Out" else "Out (${formatMonthlyCompactMoney(totalSpending)})",
                             RestrainedRed
                         )
-                        MonthlyLegendItem("Txns ($totalTransactions)", NeonCyan)
+                        MonthlyLegendItem("Txns ($totalTransactions)", NeonCyan, isTrendLine = true)
                     }
                 }
 
@@ -856,14 +867,35 @@ fun MonthlySpendingSummaryCard(
 }
 
 @Composable
-private fun MonthlyLegendItem(label: String, color: Color) {
+private fun MonthlyLegendItem(
+    label: String,
+    color: Color,
+    isDashedLine: Boolean = false,
+    isTrendLine: Boolean = false
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
+        when {
+            isDashedLine -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.width(5.dp).height(2.dp).background(color))
+                    Box(modifier = Modifier.width(5.dp).height(2.dp).background(color))
+                }
+            }
+            isTrendLine -> {
+                Box(modifier = Modifier.width(14.dp).height(8.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(color))
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
+                }
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = label,

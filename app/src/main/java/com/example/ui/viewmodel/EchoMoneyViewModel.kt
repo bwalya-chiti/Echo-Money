@@ -858,6 +858,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.autoApproveConfidentReviews()
             }
             repository.verifyAndRepairLedger()
+            repository.autoCalibrateOpeningBalancesIfClean()
             refreshDailyStatement()
             refreshSystemDiagnostics()
         }

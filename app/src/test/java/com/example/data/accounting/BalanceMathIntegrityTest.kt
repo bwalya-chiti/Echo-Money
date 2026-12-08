@@ -180,4 +180,35 @@ class BalanceMathIntegrityTest {
         assertEquals(-1500L, brk.gapMinor)
         assertNull(report.takeIf { it.isMatched })
     }
+
+    @Test
+    fun testImpliedOpeningBalance_ResolvesNegativeInitialFlowWithoutGaps() {
+        val base = 1793520000000L
+        val txns = listOf(
+            Transaction(
+                id = 1L, provider = "MTN", transactionType = "CASH_WITHDRAWAL",
+                direction = "DEBIT", status = "SUCCESSFUL", categoryName = "Cash Withdrawal",
+                amountMinor = 40000L, feeMinor = 0L, balanceAfterMinor = 12612L,
+                transactionDate = base + 1000L, transactionReference = "M10"
+            ),
+            Transaction(
+                id = 2L, provider = "MTN", transactionType = "INCOMING_TRANSFER",
+                direction = "CREDIT", status = "SUCCESSFUL", categoryName = "Received Money",
+                amountMinor = 4132L, feeMinor = 0L, balanceAfterMinor = 16744L,
+                transactionDate = base + 2000L, transactionReference = "M11"
+            )
+        )
+
+        val report = ReconciliationEngine.analyzeWalletIntegrity(
+            provider = "MTN",
+            openingBalanceMinor = 0L,
+            lastReportedBalanceMinor = 16744L,
+            transactions = txns
+        )
+
+        assertFalse(report.hasChainGaps)
+        assertEquals(-35868L, report.calculatedBalanceMinor)
+        assertEquals(-52612L, report.discrepancyMinor)
+        assertEquals(52612L, report.impliedOpeningFromLatestSmsMinor)
+    }
 }

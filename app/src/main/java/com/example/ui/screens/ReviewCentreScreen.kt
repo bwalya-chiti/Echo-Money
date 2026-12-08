@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.accounting.WalletIntegrityReport
 import com.example.data.model.Money
 import com.example.data.model.ReconciliationDiscrepancy
 import com.example.data.model.Transaction
@@ -81,6 +82,7 @@ fun ReviewCentreScreen(
     uiState: UiState,
     onResolveReview: (Long, Boolean, String?) -> Unit,
     onResolveDiscrepancy: (Long, String) -> Unit,
+    onSyncToReportedSms: (String) -> Unit = {},
     onApproveAllReviews: () -> Unit = {},
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {}
@@ -202,8 +204,15 @@ fun ReviewCentreScreen(
                             .testTag("discrepancies_list")
                     ) {
                         items(uiState.discrepancies, key = { it.id }) { discrepancy ->
+                            val integrity = when (discrepancy.provider.uppercase(Locale.ENGLISH)) {
+                                "AIRTEL" -> uiState.metrics.airtelIntegrity
+                                "MTN" -> uiState.metrics.mtnIntegrity
+                                else -> null
+                            }
                             DiscrepancyCard(
                                 discrepancy = discrepancy,
+                                integrity = integrity,
+                                onSyncToSms = { onSyncToReportedSms(discrepancy.provider) },
                                 onResolve = { notes -> onResolveDiscrepancy(discrepancy.id, notes) }
                             )
                         }
@@ -338,12 +347,20 @@ fun ReviewItemCard(
 @Composable
 fun DiscrepancyCard(
     discrepancy: ReconciliationDiscrepancy,
+    integrity: WalletIntegrityReport? = null,
+    onSyncToSms: () -> Unit = {},
     onResolve: (String) -> Unit
 ) {
     val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.ENGLISH)
     val dateStr = sdf.format(Date(discrepancy.timestamp))
     var showResolveInput by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("Marked as resolved") }
+
+    val diffLabel = if (discrepancy.discrepancyMinor >= 0L) {
+        "Diff: +${Money.formatShort(discrepancy.discrepancyMinor)}"
+    } else {
+        "Diff: -${Money.formatShort(-discrepancy.discrepancyMinor)}"
+    }
 
     GlassBox(
         shape = RoundedCornerShape(18.dp),
@@ -368,11 +385,11 @@ fun DiscrepancyCard(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = Money.format(discrepancy.discrepancyMinor),
+                    text = diffLabel,
                     color = RestrainedRed,
                     fontFamily = MonoFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = 13.sp
                 )
             }
 
@@ -383,19 +400,19 @@ fun DiscrepancyCard(
                     Text("Latest SMS Balance", color = SubtleGrey, fontSize = 11.sp)
                     Text(
                         Money.format(discrepancy.reportedBalanceMinor),
-                        color = SoftWhite,
+                        color = RestrainedGreen,
                         fontFamily = MonoFontFamily,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Calculated Balance", color = SubtleGrey, fontSize = 11.sp)
                     Text(
                         Money.format(discrepancy.calculatedBalanceMinor),
-                        color = SoftWhite,
+                        color = if (discrepancy.calculatedBalanceMinor < 0L) RestrainedYellow else SoftWhite,
                         fontFamily = MonoFontFamily,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -407,6 +424,49 @@ fun DiscrepancyCard(
                 color = SubtleGrey,
                 fontSize = 11.sp
             )
+
+            if (integrity != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val isChainClean = !integrity.hasChainGaps
+                val noteColor = if (isChainClean) ElectricIndigoLight else RestrainedYellow
+                val diagnosticText = when {
+                    integrity.hasChainGaps -> {
+                        val gapCount = integrity.chainBreaks.size
+                        val firstGap = integrity.chainBreaks.first()
+                        "$gapCount missing or unrecorded SMS gap${if (gapCount == 1) "" else "s"} detected (e.g. ${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "recent txn"}). Sync below to match your live SMS balance."
+                    }
+                    integrity.impliedOpeningFromLatestSmsMinor != null -> {
+                        "All ${integrity.postedTransactionCount} recorded SMS match sequentially. Your starting balance before the oldest SMS was ${Money.format(integrity.impliedOpeningFromLatestSmsMinor)}."
+                    }
+                    else -> null
+                }
+                if (diagnosticText != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(noteColor.copy(alpha = 0.12f))
+                            .border(1.dp, noteColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = noteColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = diagnosticText,
+                            color = SoftWhite,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                }
+            }
 
             AnimatedVisibility(visible = showResolveInput) {
                 Column(modifier = Modifier.padding(top = 12.dp)) {
@@ -427,24 +487,45 @@ fun DiscrepancyCard(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("confirm_resolve_${discrepancy.id}")
                     ) {
-                        Text("Confirm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Confirm Dismiss", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
             if (!showResolveInput) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = onSyncToSms,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricIndigo,
+                        contentColor = SoftWhite
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("sync_discrepancy_button_${discrepancy.id}")
+                ) {
+                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sync Balance to SMS (${Money.formatShort(discrepancy.reportedBalanceMinor)})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showResolveInput = true },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
-                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MutedSilver),
+                    border = BorderStroke(1.dp, GlassBorderDefault),
                     modifier = Modifier
-                        .align(Alignment.End)
+                        .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("resolve_button_${discrepancy.id}")
                 ) {
-                    Text("Mark as Resolved", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Dismiss Without Adjusting", fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

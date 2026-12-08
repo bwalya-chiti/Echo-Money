@@ -92,6 +92,7 @@ object SmsInboxScanner {
         if (imported > 0 || balanceUpdates > 0 || autoApproved > 0) {
             repository.verifyAndRepairLedger()
         }
+        repository.autoCalibrateOpeningBalancesIfClean()
 
         InboxScanResult(
             scannedMessages = scanned,

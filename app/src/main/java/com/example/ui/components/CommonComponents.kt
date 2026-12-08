@@ -235,7 +235,7 @@ fun ScreenHeader(
                         text = subtitle,
                         color = MutedSilver,
                         style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

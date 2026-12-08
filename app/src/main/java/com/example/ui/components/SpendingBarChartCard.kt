@@ -460,14 +460,15 @@ fun SpendingBarChartCard(
                 val maxAmt = (buckets.maxOfOrNull { it.totalAmount } ?: 10.0).coerceAtLeast(10.0)
                 val scrollState = rememberScrollState()
 
-                // Auto-scroll to latest bucket (right end) whenever granularity or bucket count changes
-                LaunchedEffect(granularity, buckets.size) {
-                    scrollState.scrollTo(scrollState.maxValue)
+                // Auto-scroll to latest bucket (right end) once layout measures updated maxValue
+                LaunchedEffect(granularity, buckets.size, scrollState.maxValue) {
+                    if (scrollState.maxValue > 0) {
+                        scrollState.scrollTo(scrollState.maxValue)
+                    }
                 }
 
                 val yAxisWidth = 44.dp
                 val chartHeight = 196.dp
-                val labelHeight = 24.dp
 
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val plotAvailableWidth = (maxWidth - yAxisWidth).coerceAtLeast(180.dp)
@@ -624,7 +625,8 @@ fun SpendingBarChartCard(
                             Row(
                                 modifier = Modifier
                                     .width(computedPlotWidth)
-                                    .height(labelHeight),
+                                    .defaultMinSize(minHeight = 26.dp)
+                                    .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 buckets.forEachIndexed { index, bucket ->

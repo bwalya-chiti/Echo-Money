@@ -343,8 +343,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
 
     val isSecondaryScreenOpen = showReviewCentre || showDailyStatement || showBackupVault || showSpendingBreakdown
     val showFab = !isSecondaryScreenOpen &&
-        (currentTab == NavigationTab.DASHBOARD || currentTab == NavigationTab.TRANSACTIONS) &&
-        !(currentTab == NavigationTab.DASHBOARD && uiState.isDashboardGated && !uiState.isSessionAuthenticated)
+        currentTab == NavigationTab.TRANSACTIONS
 
     BoxWithConstraints(
         modifier = Modifier
@@ -439,6 +438,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                         onBack = { showReviewCentre = false },
                         onResolveReview = { id, approved, cat -> viewModel.resolveReview(id, approved, cat) },
                         onResolveDiscrepancy = { id, notes -> viewModel.resolveDiscrepancy(id, notes) },
+                        onSyncToReportedSms = { provider -> viewModel.syncToReportedSmsBalance(provider) },
                         onApproveAllReviews = { viewModel.approveAllPendingReviews() }
                     )
                 }

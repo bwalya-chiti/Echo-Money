@@ -68,6 +68,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun AccountsScreen(
@@ -139,12 +140,14 @@ fun AccountsScreen(
                             if (mBal > 0) Box(modifier = Modifier.weight((mBal / sum).toFloat()).fillMaxSize().background(MtnYellow))
                         }
                         Spacer(modifier = Modifier.height(10.dp))
+                        val airtelShare = if (aBal + mBal > 0.0) ((aBal / (aBal + mBal)) * 100.0).roundToInt().coerceIn(0, 100) else 0
+                        val mtnShare = if (mBal > 0.0) (100 - airtelShare).coerceIn(0, 100) else 0
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            AllocationShareDot("Airtel Money", (aBal / sum * 100).toInt(), AirtelRed)
-                            AllocationShareDot("MTN MoMo", (mBal / sum * 100).toInt(), MtnYellow)
+                            AllocationShareDot("Airtel Money", airtelShare, AirtelRed)
+                            AllocationShareDot("MTN MoMo", mtnShare, MtnYellow)
                         }
                     }
                 }

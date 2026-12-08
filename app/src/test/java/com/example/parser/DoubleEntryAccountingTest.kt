@@ -272,6 +272,18 @@ class DoubleEntryAccountingTest {
         assertEquals(6900L, ReconciliationEngine.calculateRunningBalance(db, "MTN"))
         assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isEmpty())
     }
+
+    @Test
+    fun testAutoCalibrateOpeningBalancesIfClean_CalibratesCleanChain() = runBlocking {
+        val sms = "You have withdrawn 40.00 ZMW from your mobile money account at on 2026-11-01 11:50:00. Your new balance:143.26 ZMW. Financial Transaction Id: 10978934053."
+        repository.processIncomingSms("MTNMoMo", sms)
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isNotEmpty())
+
+        val calibrated = repository.autoCalibrateOpeningBalancesIfClean()
+        assertEquals(1, calibrated)
+        assertEquals(14326L, ReconciliationEngine.calculateRunningBalance(db, "MTN"))
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isEmpty())
+    }
 }
 
 
