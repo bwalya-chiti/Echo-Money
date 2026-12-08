@@ -763,4 +763,78 @@ class SmsParserUnitTest {
         assertNotNull(parsed)
         assertEquals(2550L, parsed?.balanceAfterMinor)
     }
+
+    // 35. Guard: Balance before/previous is ignored in favor of post-transaction New balance; TID/phone prose rejected
+    @Test
+    fun testBalanceExtraction_IgnoresPriorBalanceAndNonCurrencyLongIds() {
+        val beforeAfterSms = "Yello. You have sent ZMW 20.00 to Banda. Balance before: ZMW 100.00. New balance: ZMW 80.00. Financial Transaction ID: 10980055441."
+        val parsedBeforeAfter = SmsParsingEngine.parse("MTNMoMo", beforeAfterSms)
+        assertNotNull(parsedBeforeAfter)
+        assertEquals(8000L, parsedBeforeAfter?.balanceAfterMinor)
+
+        val proseLongIdSms = "Yello. You have received ZMW 45.00 from Phiri. Note Bal. 10978746895. Financial Transaction ID: 10978746895."
+        val parsedProseId = SmsParsingEngine.parse("MTNMoMo", proseLongIdSms)
+        assertNotNull(parsedProseId)
+        assertNull("8+ digit integer without currency/decimal must not be misread as balance", parsedProseId?.balanceAfterMinor)
+    }
+
+    // 36. Date-only SMS enriched by Airtel TID time & fallback timestamp ordering
+    @Test
+    fun testDateOnlySms_PreservesTidTimeWhenFallbackIsDifferentDay() {
+        val dateOnlySms = "PAID ZMW 5.00 to SOCHESCARE AIRTEL Charge ZMW 0.00, TID mp261101.0843.a95608. Bal ZMW 0.90 Date: 01-November-2026"
+        // Fallback is next day -> should keep Nov 01 and take 08:43 from TID instead of midnight 00:00
+        val nov02Fallback = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 2, 15, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val parsed = SmsParsingEngine.parse("AirtelMoney", dateOnlySms, nov02Fallback)
+        assertNotNull(parsed)
+        assertEquals("MP261101.0843.A95608", parsed?.transactionReference)
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = parsed!!.transactionDate }
+        assertEquals(2026, cal.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.NOVEMBER, cal.get(java.util.Calendar.MONTH))
+        assertEquals(1, cal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(8, cal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(43, cal.get(java.util.Calendar.MINUTE))
+    }
+
+    // 37. Flexible Fee separators & Debit reversal handling
+    @Test
+    fun testFeeVariantsAndDebitReversal() {
+        val feeSms = "You have sent ZMW 100.00 to Mwamba on 0977112233. Fee is ZMW 2.50. New balance: ZMW 47.50. TID: MP261105.0910.B11223"
+        val parsedFee = SmsParsingEngine.parse("AirtelMoney", feeSms)
+        assertNotNull(parsedFee)
+        assertEquals(250L, parsedFee?.feeMinor)
+        assertEquals(4750L, parsedFee?.balanceAfterMinor)
+
+        val debitReversalSms = "Yello. Reversal of ZMW 50.00 has been debited from your mobile money account for transaction 10981112223. Your new balance: 150.00 ZMW. Financial Transaction ID: 10981119999."
+        val parsedDebitRev = SmsParsingEngine.parse("MTNMoMo", debitReversalSms)
+        assertNotNull(parsedDebitRev)
+        assertEquals("REVERSAL", parsedDebitRev?.transactionType)
+        assertEquals("DEBIT", parsedDebitRev?.direction)
+        assertEquals(5000L, parsedDebitRev?.amountMinor)
+        assertEquals(15000L, parsedDebitRev?.balanceAfterMinor)
+    }
+
+    // 38. Minimal user involvement: Fallback SMS with official TID auto-posts cleanly without requiring manual review
+    @Test
+    fun testFallbackWithOfficialTid_AutoPostsWithoutManualReview() {
+        val fallbackAirtelSms = "Dear Customer, ZMW 75.00 was paid from your Airtel Money wallet for Water Utilities. New balance: ZMW 125.00. TID: MP261106.1015.C88201"
+        val parsedAirtel = SmsParsingEngine.parse("AirtelMoney", fallbackAirtelSms)
+        assertNotNull(parsedAirtel)
+        assertEquals(7500L, parsedAirtel?.amountMinor)
+        assertEquals(12500L, parsedAirtel?.balanceAfterMinor)
+        assertEquals(false, parsedAirtel?.requiresReview)
+        assertNull(parsedAirtel?.reviewReason)
+
+        val fallbackMtnSms = "Yello, ZMW 40.00 was debited and paid for Solar Utility. Your new balance: ZMW 160.00. Financial Transaction ID: 202611060099."
+        val parsedMtn = SmsParsingEngine.parse("MTNMoMo", fallbackMtnSms)
+        assertNotNull(parsedMtn)
+        assertEquals(4000L, parsedMtn?.amountMinor)
+        assertEquals(16000L, parsedMtn?.balanceAfterMinor)
+        assertEquals(false, parsedMtn?.requiresReview)
+        assertNull(parsedMtn?.reviewReason)
+    }
 }
+
+

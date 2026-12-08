@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.AlertDialog
@@ -82,6 +84,10 @@ import java.util.Locale
 fun SettingsScreen(
     state: UiState,
     onRequestSmsPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
+    onToggleSoundNotifications: (Boolean) -> Unit = {},
+    onTestNotificationSound: () -> Unit = {},
+    onToggleHandsFreeProcessing: (Boolean) -> Unit = {},
     onScanInboxSms: () -> Unit = {},
     onOpenSetPin: () -> Unit,
     onDisablePin: () -> Unit,
@@ -221,9 +227,9 @@ fun SettingsScreen(
                 }
             }
 
-            // SMS Reading Card
+            // SMS Reading & Automation Card
             item {
-                SettingsGlassCard(title = "Automatic SMS Reading", icon = Icons.Default.Sms) {
+                SettingsGlassCard(title = "Automatic SMS & Sound Alerts", icon = Icons.Default.Sms) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -237,7 +243,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = "Automatically saves incoming Airtel Money & MTN MoMo SMS transactions.",
+                                text = "Automatically saves incoming Airtel Money & MTN MoMo SMS and syncs inbox on open.",
                                 color = SubtleGrey,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -256,6 +262,93 @@ fun SettingsScreen(
                             }
                         } else {
                             Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = RestrainedGreen)
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp), color = ObsidianDivider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Hands-Free Processing", color = SoftWhite, style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Auto-post & categorize clear mobile money SMS with minimal confirmation prompts",
+                                color = SubtleGrey,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = state.isHandsFreeProcessingEnabled,
+                            onCheckedChange = onToggleHandsFreeProcessing,
+                            colors = SwitchDefaults.colors(checkedThumbColor = SoftWhite, checkedTrackColor = ElectricIndigo),
+                            modifier = Modifier.testTag("switch_hands_free_processing")
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp), color = ObsidianDivider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Transaction Sound Alerts", color = SoftWhite, style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (!state.isNotificationPermissionGranted) {
+                                    "Allow Notifications permission so Echo Money can play transaction sound alerts"
+                                } else if (state.isSoundNotificationsEnabled) {
+                                    "Plays your notification sound immediately when a transaction SMS arrives"
+                                } else {
+                                    "Transaction alerts arrive silently without sound"
+                                },
+                                color = if (!state.isNotificationPermissionGranted) RestrainedRed.copy(alpha = 0.85f) else SubtleGrey,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = state.isSoundNotificationsEnabled,
+                            onCheckedChange = onToggleSoundNotifications,
+                            colors = SwitchDefaults.colors(checkedThumbColor = SoftWhite, checkedTrackColor = ElectricIndigo),
+                            modifier = Modifier.testTag("switch_sound_notifications")
+                        )
+                    }
+
+                    if (!state.isNotificationPermissionGranted) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onRequestNotificationPermission,
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("grant_notification_permission_button")
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Enable Sound & Alert Permission", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (state.isSoundNotificationsEnabled) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onTestNotificationSound,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("test_sound_alert_button"),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
+                            border = BorderStroke(1.dp, GlassBorderDefault),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Test Alert Sound", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 

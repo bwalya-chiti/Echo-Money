@@ -5,32 +5,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val EchoMoneyColorScheme = darkColorScheme(
-    primary = ElectricIndigo,
-    onPrimary = Color.White,
+    primary = EmeraldTeal,
+    onPrimary = IceWhite,
     primaryContainer = ElectricIndigoDark,
-    onPrimaryContainer = SoftWhite,
-    secondary = ElectricIndigoLight,
-    onSecondary = AbsoluteBlack,
-    secondaryContainer = ObsidianGlassCardSecondary,
-    onSecondaryContainer = SoftWhite,
+    onPrimaryContainer = IceWhite,
+    secondary = ElectricTurquoise,
+    onSecondary = DeepBlack,
+    secondaryContainer = DeepOceanBlue,
+    onSecondaryContainer = IceWhite,
     tertiary = CashTeal,
-    onTertiary = Color.White,
-    background = AbsoluteBlack,
-    onBackground = SoftWhite,
-    surface = ObsidianBlack,
-    onSurface = SoftWhite,
-    surfaceVariant = ObsidianGlassCard,
-    onSurfaceVariant = MutedSilver,
+    onTertiary = IceWhite,
+    background = MidnightNavy,
+    onBackground = IceWhite,
+    surface = DeepOceanBlue,
+    onSurface = IceWhite,
+    surfaceVariant = GlassBlue,
+    onSurfaceVariant = MutedBlueGrey,
     surfaceContainerHigh = ObsidianDialogSurface,
     surfaceContainerHighest = ObsidianGlassCardElevated,
     outline = GlassBorderDefault,
     outlineVariant = ObsidianDivider,
-    error = RestrainedRed,
-    onError = Color.White
+    error = SignalRed,
+    onError = IceWhite
 )
 
 private val EchoMoneyShapes = Shapes(

@@ -46,12 +46,8 @@ object ReportingEngine {
     private fun computeCombinedWalletDelta(txns: List<Transaction>): Long {
         var delta = 0L
         for (t in txns) {
-            if (t.status != "SUCCESSFUL" && t.status != "REVERSED") continue
-            if (t.provider !in listOf("AIRTEL", "MTN")) continue
-            when (t.direction) {
-                "CREDIT" -> delta += t.amountMinor - t.feeMinor
-                "DEBIT" -> delta -= (t.amountMinor + t.feeMinor)
-            }
+            if (t.provider.uppercase() !in listOf("AIRTEL", "MTN")) continue
+            delta += Money.walletDeltaMinor(t)
         }
         return delta
     }

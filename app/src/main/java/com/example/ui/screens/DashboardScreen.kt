@@ -145,7 +145,7 @@ fun DashboardScreen(
                             )
                         }
                         Text(
-                            text = "Track Airtel Money & MTN MoMo",
+                            text = "Track. Monitor. Manage.",
                             color = MutedSilver,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -319,7 +319,7 @@ fun DashboardScreen(
                                     provider = "Airtel Money",
                                     amount = state.metrics.airtelCalculatedBalance,
                                     reportedSmsBalance = if (state.metrics.hasAirtelReportedBalance) state.metrics.airtelReportedBalance else null,
-                                    isMatched = abs(state.metrics.airtelReconciliationDiff) < 0.01,
+                                    isMatched = !state.metrics.hasAirtelReportedBalance || state.metrics.airtelReconciliationDiffMinor == 0L,
                                     color = AirtelRed,
                                     hideAmount = isBalancesHidden,
                                     onClick = { onOpenReconcile("AIRTEL") },
@@ -329,7 +329,7 @@ fun DashboardScreen(
                                     provider = "MTN MoMo",
                                     amount = state.metrics.mtnCalculatedBalance,
                                     reportedSmsBalance = if (state.metrics.hasMtnReportedBalance) state.metrics.mtnReportedBalance else null,
-                                    isMatched = abs(state.metrics.mtnReconciliationDiff) < 0.01,
+                                    isMatched = !state.metrics.hasMtnReportedBalance || state.metrics.mtnReconciliationDiffMinor == 0L,
                                     color = MtnYellow,
                                     hideAmount = isBalancesHidden,
                                     onClick = { onOpenReconcile("MTN") },
@@ -388,12 +388,12 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         borderBrush = Brush.horizontalGradient(listOf(alertColor.copy(alpha = 0.7f), GlassBorderDefault)),
-                        backgroundBrush = Brush.horizontalGradient(listOf(alertColor.copy(alpha = 0.14f), Color(0xCC12131C))),
+                        backgroundBrush = Brush.horizontalGradient(listOf(alertColor.copy(alpha = 0.16f), Color(0xCC0B2940))),
                         onClick = {
                             if (!isDiscrepancyOnly) {
                                 onOpenReviewCentre()
                             } else {
-                                onOpenReconcile(if (abs(state.metrics.airtelReconciliationDiff) > 0.01) "AIRTEL" else "MTN")
+                                onOpenReconcile(if (state.metrics.airtelReconciliationDiffMinor != 0L) "AIRTEL" else "MTN")
                             }
                         }
                     ) {
@@ -729,7 +729,7 @@ fun DashboardScreen(
                         action = {
                             Button(
                                 onClick = onOpenAddManual,
-                                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                                colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = SoftWhite),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {

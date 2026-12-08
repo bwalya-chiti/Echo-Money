@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.EchoMoneyApplication
 import com.example.data.accounting.DailyFinancialStatement
+import com.example.data.accounting.ReconciliationEngine
 import com.example.data.accounting.ReportingEngine
+import com.example.data.accounting.WalletIntegrityReport
 import com.example.data.model.Account
 import com.example.data.model.Money
 import com.example.data.model.ReconciliationDiscrepancy
@@ -38,6 +40,15 @@ data class FinancialMetrics(
     val mtnReportedBalance: Double = 0.0,
     val mtnCalculatedBalance: Double = 0.0,
     val mtnReconciliationDiff: Double = 0.0,
+    val combinedBalanceMinor: Long = 0L,
+    val airtelReportedBalanceMinor: Long = 0L,
+    val airtelCalculatedBalanceMinor: Long = 0L,
+    val airtelReconciliationDiffMinor: Long = 0L,
+    val mtnReportedBalanceMinor: Long = 0L,
+    val mtnCalculatedBalanceMinor: Long = 0L,
+    val mtnReconciliationDiffMinor: Long = 0L,
+    val airtelIntegrity: WalletIntegrityReport? = null,
+    val mtnIntegrity: WalletIntegrityReport? = null,
     val cashCalculatedBalance: Double = 0.0,
     val hasReconciliationDiscrepancy: Boolean = false,
     val hasAirtelReportedBalance: Boolean = false,
@@ -67,6 +78,9 @@ data class UiState(
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val smsLogs: List<SmsLog> = emptyList(),
     val isSmsPermissionGranted: Boolean = false,
+    val isNotificationPermissionGranted: Boolean = true,
+    val isSoundNotificationsEnabled: Boolean = true,
+    val isHandsFreeProcessingEnabled: Boolean = true,
     val messageSnackbar: String? = null,
     val isPinLocked: Boolean = false,
     val isPinConfigured: Boolean = false,
@@ -92,6 +106,11 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     private val _typeFilter = MutableStateFlow("ALL")
     private val _sortOrder = MutableStateFlow(SortOrder.NEWEST)
     private val _isSmsPermissionGranted = MutableStateFlow(false)
+    private val _isNotificationPermissionGranted = MutableStateFlow(
+        com.example.sms.NotificationHelper.hasNotificationPermission(application)
+    )
+    private val _isSoundNotificationsEnabled = MutableStateFlow(securityManager.isSoundNotificationsEnabled())
+    private val _isHandsFreeProcessingEnabled = MutableStateFlow(securityManager.isHandsFreeProcessingEnabled())
     private val _messageSnackbar = MutableStateFlow<String?>(null)
     private val _localBackups = MutableStateFlow<List<com.example.backup.LocalBackupFile>>(emptyList())
     private val _autoBackupSchedule = MutableStateFlow("DAILY")
@@ -102,6 +121,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     private val _systemDiagnostics = MutableStateFlow<com.example.data.repository.SystemDiagnostics?>(null)
     private val _navTarget = MutableStateFlow<String?>(null)
     private val _isSessionAuthenticated = MutableStateFlow(false)
+    @Volatile private var lastAutoScanTimestampMs: Long = 0L
+    @Volatile private var isAutoScanInProgress: Boolean = false
     val navTarget = _navTarget.asStateFlow()
 
     fun setNavTarget(target: String?) {
@@ -137,7 +158,10 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             _providerFilter,
             _typeFilter,
             _sortOrder,
-            _isSmsPermissionGranted
+            _isSmsPermissionGranted,
+            _isNotificationPermissionGranted,
+            _isSoundNotificationsEnabled,
+            _isHandsFreeProcessingEnabled
         ) { args: Array<Any?> ->
             StatePackB(
                 args[0] as FilterPeriod,
@@ -145,7 +169,10 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                 args[2] as String,
                 args[3] as String,
                 args[4] as SortOrder,
-                args[5] as Boolean
+                args[5] as Boolean,
+                args[6] as Boolean,
+                args[7] as Boolean,
+                args[8] as Boolean
             )
         },
         combine<Any?, StatePackC>(
@@ -249,6 +276,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             sortOrder = sort,
             smsLogs = packA.smsLogs,
             isSmsPermissionGranted = packB.smsGranted,
+            isNotificationPermissionGranted = packB.notifGranted,
+            isSoundNotificationsEnabled = packB.soundEnabled,
+            isHandsFreeProcessingEnabled = packB.handsFreeEnabled,
             messageSnackbar = packC.snackbar,
             isPinLocked = packC.locked,
             isPinConfigured = securityManager.isPinEnabled(),
@@ -282,7 +312,10 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         val provFilter: String,
         val tFilter: String,
         val sort: SortOrder,
-        val smsGranted: Boolean
+        val smsGranted: Boolean,
+        val notifGranted: Boolean,
+        val soundEnabled: Boolean,
+        val handsFreeEnabled: Boolean
     )
 
     private data class StatePackC(
@@ -352,11 +385,24 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         endTime: Long,
         period: FilterPeriod
     ): FinancialMetrics {
-        val airtelAcc = accounts.find { it.provider == "AIRTEL" }
-        val mtnAcc = accounts.find { it.provider == "MTN" }
+        val airtelAcc = accounts.find { it.provider.equals("AIRTEL", ignoreCase = true) }
+        val mtnAcc = accounts.find { it.provider.equals("MTN", ignoreCase = true) }
 
-        var airtelCalcMinor = airtelAcc?.openingBalanceMinor ?: 0L
-        var mtnCalcMinor = mtnAcc?.openingBalanceMinor ?: 0L
+        val airtelIntegrity = ReconciliationEngine.analyzeWalletIntegrity(
+            provider = "AIRTEL",
+            openingBalanceMinor = airtelAcc?.openingBalanceMinor ?: 0L,
+            lastReportedBalanceMinor = airtelAcc?.lastReportedBalanceMinor,
+            transactions = transactions
+        )
+        val mtnIntegrity = ReconciliationEngine.analyzeWalletIntegrity(
+            provider = "MTN",
+            openingBalanceMinor = mtnAcc?.openingBalanceMinor ?: 0L,
+            lastReportedBalanceMinor = mtnAcc?.lastReportedBalanceMinor,
+            transactions = transactions
+        )
+
+        val airtelCalcMinor = airtelIntegrity.calculatedBalanceMinor
+        val mtnCalcMinor = mtnIntegrity.calculatedBalanceMinor
 
         var pGrossIncomeMinor = 0L
         var pGrossExpensesMinor = 0L
@@ -369,28 +415,11 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         var pFeesMinor = 0L
 
         for (t in transactions) {
-            val isPosted = t.status == "SUCCESSFUL" || t.status == "REVERSED"
+            val isPosted = (t.status == "SUCCESSFUL" || t.status == "REVERSED") && t.amountMinor > 0L
             if (!isPosted) continue
 
             val isCredit = t.direction == "CREDIT"
             val isDebit = t.direction == "DEBIT"
-
-            when (t.provider.uppercase().trim()) {
-                "AIRTEL" -> {
-                    if (isCredit) {
-                        airtelCalcMinor += t.amountMinor - t.feeMinor
-                    } else if (isDebit) {
-                        airtelCalcMinor -= (t.amountMinor + t.feeMinor)
-                    }
-                }
-                "MTN" -> {
-                    if (isCredit) {
-                        mtnCalcMinor += t.amountMinor - t.feeMinor
-                    } else if (isDebit) {
-                        mtnCalcMinor -= (t.amountMinor + t.feeMinor)
-                    }
-                }
-            }
 
             val inPeriod = if (period == FilterPeriod.ALL) true else t.transactionDate in startTime..endTime
             if (inPeriod) {
@@ -436,8 +465,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         val hasMtnReported = mtnAcc?.lastReportedBalanceMinor != null
         val airtelReportedMinor = airtelAcc?.lastReportedBalanceMinor ?: airtelCalcMinor
         val mtnReportedMinor = mtnAcc?.lastReportedBalanceMinor ?: mtnCalcMinor
-        val airtelDiffMinor = airtelCalcMinor - airtelReportedMinor
-        val mtnDiffMinor = mtnCalcMinor - mtnReportedMinor
+        val airtelDiffMinor = airtelIntegrity.discrepancyMinor
+        val mtnDiffMinor = mtnIntegrity.discrepancyMinor
         val hasDiscrepancy = (hasAirtelReported && airtelDiffMinor != 0L) ||
             (hasMtnReported && mtnDiffMinor != 0L)
         val combinedMinor = airtelCalcMinor + mtnCalcMinor
@@ -450,6 +479,15 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             mtnReportedBalance = Money.toZmw(mtnReportedMinor),
             mtnCalculatedBalance = Money.toZmw(mtnCalcMinor),
             mtnReconciliationDiff = Money.toZmw(mtnDiffMinor),
+            combinedBalanceMinor = combinedMinor,
+            airtelReportedBalanceMinor = airtelReportedMinor,
+            airtelCalculatedBalanceMinor = airtelCalcMinor,
+            airtelReconciliationDiffMinor = airtelDiffMinor,
+            mtnReportedBalanceMinor = mtnReportedMinor,
+            mtnCalculatedBalanceMinor = mtnCalcMinor,
+            mtnReconciliationDiffMinor = mtnDiffMinor,
+            airtelIntegrity = airtelIntegrity,
+            mtnIntegrity = mtnIntegrity,
             cashCalculatedBalance = 0.0,
             hasReconciliationDiscrepancy = hasDiscrepancy,
             hasAirtelReportedBalance = hasAirtelReported,
@@ -487,6 +525,78 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         _isSmsPermissionGranted.value = granted
     }
 
+    fun setNotificationPermissionGranted(granted: Boolean) {
+        _isNotificationPermissionGranted.value = granted
+    }
+
+    fun setSoundNotificationsEnabled(enabled: Boolean) {
+        securityManager.setSoundNotificationsEnabled(enabled)
+        _isSoundNotificationsEnabled.value = enabled
+        com.example.sms.NotificationHelper.createNotificationChannel(getApplication())
+        showMessage(if (enabled) "Sound notifications enabled for new transactions" else "Transaction notifications muted")
+    }
+
+    fun testSoundNotification() {
+        val sent = com.example.sms.NotificationHelper.sendTestTransactionAlert(getApplication())
+        if (sent) {
+            showMessage("Test sound alert sent")
+        } else {
+            showMessage("Please allow Notifications first to hear transaction sound alerts")
+        }
+    }
+
+    fun setHandsFreeProcessingEnabled(enabled: Boolean) {
+        securityManager.setHandsFreeProcessingEnabled(enabled)
+        _isHandsFreeProcessingEnabled.value = enabled
+        if (enabled) {
+            viewModelScope.launch {
+                val approved = repository.autoApproveConfidentReviews()
+                repository.verifyAndRepairLedger()
+                refreshDailyStatement()
+                refreshSystemDiagnostics()
+                val extra = if (approved > 0) " ($approved pending transaction${if (approved == 1) "" else "s"} confirmed automatically)" else ""
+                showMessage("Hands-free SMS processing enabled$extra")
+            }
+        } else {
+            showMessage("Manual review enabled for unusual SMS patterns")
+        }
+    }
+
+    fun approveAllPendingReviews() {
+        viewModelScope.launch {
+            val count = repository.approveAllPendingReviews()
+            if (count > 0) {
+                showMessage("Approved $count transaction${if (count == 1) "" else "s"} automatically")
+                refreshDailyStatement()
+                refreshSystemDiagnostics()
+            }
+        }
+    }
+
+    fun autoScanInboxOnForeground() {
+        val now = System.currentTimeMillis()
+        if (isAutoScanInProgress || now - lastAutoScanTimestampMs < 15_000L) return
+        isAutoScanInProgress = true
+        lastAutoScanTimestampMs = now
+        viewModelScope.launch {
+            try {
+                val result = com.example.sms.SmsInboxScanner.scanInbox(getApplication(), repository)
+                if (!result.permissionMissing) {
+                    val totalUpdated = result.importedTransactions + result.balanceUpdates
+                    if (totalUpdated > 0) {
+                        showMessage(
+                            "Auto-synced ${result.importedTransactions} transaction${if (result.importedTransactions == 1) "" else "s"} & ${result.balanceUpdates} balance update${if (result.balanceUpdates == 1) "" else "s"}"
+                        )
+                        refreshDailyStatement()
+                        refreshSystemDiagnostics()
+                    }
+                }
+            } finally {
+                isAutoScanInProgress = false
+            }
+        }
+    }
+
     fun scanInboxSms(silentIfEmpty: Boolean = false) {
         viewModelScope.launch {
             val result = com.example.sms.SmsInboxScanner.scanInbox(getApplication(), repository)
@@ -520,16 +630,34 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateOpeningBalance(provider: String, balance: Double) {
         viewModelScope.launch {
             repository.updateOpeningBalance(provider, balance)
-            showMessage("$provider opening balance updated to ZMW ${"%.2f".format(balance)}")
+            showMessage("$provider opening balance updated to ${Money.format(Money.fromZmw(balance))}")
             refreshDailyStatement()
+            refreshSystemDiagnostics()
         }
     }
 
     fun reconcileAccount(provider: String, targetBalance: Double) {
         viewModelScope.launch {
             repository.reconcileAccount(provider, targetBalance)
-            showMessage("$provider balance updated to match ZMW ${"%.2f".format(targetBalance)}")
+            showMessage("$provider balance updated to match ${Money.format(Money.fromZmw(targetBalance))}")
             refreshDailyStatement()
+            refreshSystemDiagnostics()
+        }
+    }
+
+    fun syncToReportedSmsBalance(provider: String) {
+        viewModelScope.launch {
+            val normalized = provider.uppercase().trim()
+            val acc = uiState.value.accounts.find { it.provider.equals(normalized, ignoreCase = true) }
+            val reportedMinor = acc?.lastReportedBalanceMinor
+            if (reportedMinor != null) {
+                repository.reconcileAccountMinor(normalized, reportedMinor)
+                showMessage("$normalized matched to latest SMS balance (${Money.format(reportedMinor)})")
+                refreshDailyStatement()
+                refreshSystemDiagnostics()
+            } else {
+                showMessage("No SMS balance recorded for $normalized yet")
+            }
         }
     }
 
@@ -726,6 +854,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         viewModelScope.launch {
+            if (securityManager.isHandsFreeProcessingEnabled()) {
+                repository.autoApproveConfidentReviews()
+            }
             repository.verifyAndRepairLedger()
             refreshDailyStatement()
             refreshSystemDiagnostics()

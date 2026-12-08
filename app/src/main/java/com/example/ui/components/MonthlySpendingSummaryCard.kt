@@ -373,7 +373,7 @@ fun MonthlySpendingSummaryCard(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x6612121C))
+                        .background(Color(0x99030A12))
                         .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -392,7 +392,7 @@ fun MonthlySpendingSummaryCard(
                         ) {
                             Text(
                                 text = mode.label,
-                                color = if (isSelected) Color.White else MutedSilver,
+                                color = if (isSelected) SoftWhite else MutedSilver,
                                 fontFamily = DisplayFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
@@ -407,7 +407,7 @@ fun MonthlySpendingSummaryCard(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x6612121C))
+                        .background(Color(0x99030A12))
                         .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -686,7 +686,7 @@ fun MonthlySpendingSummaryCard(
                                                 )
                                             }
                                             drawCircle(
-                                                color = Color(0xFF0E1018),
+                                                color = Color(0xFF061629),
                                                 radius = dotRadius + 1.2.dp.toPx(),
                                                 center = ptOffset
                                             )
@@ -783,8 +783,8 @@ fun MonthlySpendingSummaryCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x55181929))
-                            .border(1.dp, NeonCyan.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+                            .background(Color(0x990B2940))
+                            .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                             .padding(12.dp)
                             .testTag("monthly_selected_tooltip")
                     ) {

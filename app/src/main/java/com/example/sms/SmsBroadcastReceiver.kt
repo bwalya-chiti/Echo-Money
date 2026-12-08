@@ -37,26 +37,34 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             com.example.data.AppDatabase.getDatabase(context.applicationContext)
         )
 
+        val handsFree = com.example.security.SecurityManager(context.applicationContext).isHandsFreeProcessingEnabled()
+
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val result = repository.processIncomingSms(sender, bodyText)
+                val result = repository.processIncomingSms(sender, bodyText, handsFreeAutoPost = handsFree)
                 when (result) {
                     is IngestionResult.Success -> {
                         val t = result.transaction
+                        val amountText = com.example.data.model.Money.format(t.amountMinor)
                         val title = if (result.isInternalTransfer) {
-                            "Wallet Transfer: ZMW ${"%.2f".format(t.amount)}"
+                            "Wallet Transfer: $amountText"
                         } else {
-                            "${t.provider} ${t.categoryName}: ZMW ${"%.2f".format(t.amount)}"
+                            "${t.provider} ${t.categoryName}: $amountText"
                         }
-                        val desc = t.recipient?.let { "To: $it" } ?: t.sender?.let { "From: $it" } ?: t.description ?: "Saved automatically"
-                        NotificationHelper.showTransactionNotification(context, title, desc)
+                        val party = t.recipient?.let { "To: $it" }
+                            ?: t.sender?.let { "From: $it" }
+                            ?: t.description
+                            ?: "Saved automatically"
+                        val balSuffix = t.balanceAfterMinor?.let { " • Bal: ${com.example.data.model.Money.format(it)}" } ?: ""
+                        NotificationHelper.showTransactionNotification(context, title, "$party$balSuffix")
                     }
                     is IngestionResult.ReviewNeeded -> {
                         val t = result.transaction
+                        val amountText = com.example.data.model.Money.format(t.amountMinor)
                         NotificationHelper.showTransactionNotification(
                             context,
-                            "Check Transaction: ZMW ${"%.2f".format(t.amount)}",
-                            "Please confirm this message in Echo Money."
+                            "Check Transaction: $amountText",
+                            "Saved for confirmation in Echo Money."
                         )
                     }
                     is IngestionResult.Merged -> {

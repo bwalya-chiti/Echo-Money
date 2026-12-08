@@ -56,10 +56,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
+import com.example.data.accounting.WalletIntegrityReport
 import com.example.data.model.JournalLine
 import com.example.data.model.Money
 import com.example.data.model.Transaction
+import java.math.BigDecimal
+import java.math.RoundingMode
 import com.example.ui.components.FilterChipItem
 import com.example.ui.components.ProviderBadge
 import com.example.ui.theme.AbsoluteBlack
@@ -613,13 +617,26 @@ fun AddManualTransactionDialog(
     }
 }
 
-private fun parseAmountInput(raw: String): Double? {
+private fun parseAmountToMinor(raw: String): Long? {
     val cleaned = raw
         .replace(",", "")
         .replace("ZMW", "", ignoreCase = true)
+        .replace("ZMK", "", ignoreCase = true)
         .replace("K", "", ignoreCase = true)
         .trim()
-    return cleaned.toDoubleOrNull()
+    if (cleaned.isBlank()) return null
+    return try {
+        BigDecimal(cleaned)
+            .multiply(BigDecimal(100))
+            .setScale(0, RoundingMode.HALF_UP)
+            .longValueExact()
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun parseAmountInput(raw: String): Double? {
+    return parseAmountToMinor(raw)?.let { Money.toZmw(it) }
 }
 
 @Composable
@@ -629,25 +646,34 @@ fun ReconcileDialog(
     currentReported: Double,
     currentCalculated: Double,
     hasReportedSmsBalance: Boolean = true,
+    integrity: WalletIntegrityReport? = null,
     onDismiss: () -> Unit,
     onSaveOpeningBalance: (Double) -> Unit,
-    onReconcile: (Double) -> Unit
+    onReconcile: (Double) -> Unit,
+    onQuickSyncToSms: (() -> Unit)? = null
 ) {
-    val netTransactions = currentCalculated - currentOpeningBalance
-    var openingInput by remember(provider, currentOpeningBalance) {
-        mutableStateOf(if (currentOpeningBalance != 0.0) "%.2f".format(currentOpeningBalance) else "")
+    val openingMinor = integrity?.openingBalanceMinor ?: Money.fromZmw(currentOpeningBalance)
+    val netTransactionsMinor = integrity?.netMovementMinor
+        ?: (Money.fromZmw(currentCalculated) - openingMinor)
+    val calculatedMinor = integrity?.calculatedBalanceMinor ?: Money.fromZmw(currentCalculated)
+    val reportedMinor = integrity?.lastReportedBalanceMinor
+        ?: if (hasReportedSmsBalance) Money.fromZmw(currentReported) else null
+    val netTransactions = Money.toZmw(netTransactionsMinor)
+
+    var openingInput by remember(provider, openingMinor) {
+        mutableStateOf(if (openingMinor != 0L) "%.2f".format(Locale.ENGLISH, Money.toZmw(openingMinor)) else "")
     }
-    var targetInput by remember(provider, currentReported, currentCalculated, hasReportedSmsBalance) {
+    var targetInput by remember(provider, reportedMinor, calculatedMinor, hasReportedSmsBalance) {
         when {
-            hasReportedSmsBalance -> mutableStateOf("%.2f".format(currentReported))
-            currentCalculated != 0.0 -> mutableStateOf("%.2f".format(currentCalculated))
+            reportedMinor != null -> mutableStateOf("%.2f".format(Locale.ENGLISH, Money.toZmw(reportedMinor)))
+            calculatedMinor != 0L -> mutableStateOf("%.2f".format(Locale.ENGLISH, Money.toZmw(calculatedMinor)))
             else -> mutableStateOf("")
         }
     }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    val parsedOpeningPreview = parseAmountInput(openingInput)
-    val parsedTargetPreview = parseAmountInput(targetInput)
+    val parsedOpeningMinor = parseAmountToMinor(openingInput)
+    val parsedTargetMinor = parseAmountToMinor(targetInput)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -676,15 +702,85 @@ fun ReconcileDialog(
                         .padding(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        BalanceSummaryLine("Starting Balance", currentOpeningBalance)
-                        BalanceSummaryLine(
-                            label = "Recorded Net (In - Out)",
-                            amount = netTransactions,
-                            signed = true
-                        )
-                        BalanceSummaryLine("Calculated Current", currentCalculated, highlight = true)
-                        if (hasReportedSmsBalance) {
-                            BalanceSummaryLine("Latest SMS Balance", currentReported)
+                        BalanceSummaryLine("Starting Balance", Money.toZmw(openingMinor))
+                        if (integrity != null) {
+                            BalanceSummaryLine("+ Money In", Money.toZmw(integrity.totalCreditsMinor))
+                            BalanceSummaryLine("- Money Out", Money.toZmw(-integrity.totalDebitsMinor))
+                            if (integrity.totalFeesMinor > 0L) {
+                                BalanceSummaryLine("- Fees", Money.toZmw(-integrity.totalFeesMinor))
+                            }
+                        } else {
+                            BalanceSummaryLine(
+                                label = "Recorded Net (In - Out)",
+                                amount = netTransactions,
+                                signed = true
+                            )
+                        }
+                        BalanceSummaryLine("= Calculated Current", Money.toZmw(calculatedMinor), highlight = true)
+                        if (reportedMinor != null) {
+                            BalanceSummaryLine("Latest SMS Balance", Money.toZmw(reportedMinor))
+                            val diffMinor = calculatedMinor - reportedMinor
+                            if (diffMinor != 0L) {
+                                BalanceSummaryLine(
+                                    label = "Difference",
+                                    amount = Money.toZmw(diffMinor),
+                                    signed = true
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Chain Integrity & Quick-Match Diagnostics
+                if (integrity != null && reportedMinor != null && integrity.discrepancyMinor != 0L) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val chainClean = !integrity.hasChainGaps
+                    val diagBorder = if (chainClean) ElectricIndigoLight else RestrainedYellow
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(diagBorder.copy(alpha = 0.12f))
+                            .border(BorderStroke(1.dp, diagBorder.copy(alpha = 0.35f)), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val impliedOpening = integrity.impliedOpeningFromLatestSmsMinor
+                            Text(
+                                text = if (integrity.hasChainGaps) {
+                                    val firstGap = integrity.chainBreaks.first()
+                                    "${integrity.chainBreaks.size} SMS gap(s) found (${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "a recent transaction"})."
+                                } else if (impliedOpening != null) {
+                                    "Your ${integrity.postedTransactionCount} recorded SMS match sequentially with zero gaps. Implied starting balance: ${Money.format(impliedOpening)}."
+                                } else {
+                                    "Your ledger balance differs from your latest SMS."
+                                },
+                                color = SoftWhite,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+
+                            if (onQuickSyncToSms != null) {
+                                Button(
+                                    onClick = {
+                                        onQuickSyncToSms()
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("dialog_sync_sms_button"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Sync to Latest SMS Balance (${Money.formatShort(reportedMinor)})",
+                                        color = SoftWhite,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -705,10 +801,30 @@ fun ReconcileDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
-                if (parsedOpeningPreview != null) {
+                val suggestedOpen = integrity?.impliedOpeningFromLatestSmsMinor
+                if (suggestedOpen != null && integrity.discrepancyMinor != 0L && parsedOpeningMinor != suggestedOpen) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            openingInput = "%.2f".format(Locale.ENGLISH, Money.toZmw(suggestedOpen))
+                            errorMessage = null
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        border = BorderStroke(1.dp, ElectricIndigoLight.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Use Suggested Starting Balance (${Money.formatShort(suggestedOpen)})",
+                            color = ElectricIndigoLight,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (parsedOpeningMinor != null) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Current Balance will be: ZMW ${"%,.2f".format(parsedOpeningPreview + netTransactions)}",
+                        text = "Current Balance will be: ${Money.format(parsedOpeningMinor + netTransactionsMinor)}",
                         color = ElectricIndigoLight,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -747,12 +863,12 @@ fun ReconcileDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = customTextFieldColors()
                 )
-                if (parsedTargetPreview != null) {
-                    val impliedOpening = parsedTargetPreview - netTransactions
+                if (parsedTargetMinor != null) {
+                    val impliedOpeningMinor = parsedTargetMinor - netTransactionsMinor
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Starting Balance will adjust to: ZMW ${"%,.2f".format(impliedOpening)}",
-                        color = if (impliedOpening < 0) RestrainedYellow else RestrainedGreen,
+                        text = "Starting Balance will adjust to: ${Money.format(impliedOpeningMinor)}",
+                        color = if (impliedOpeningMinor < 0L) RestrainedYellow else RestrainedGreen,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -963,8 +1079,8 @@ fun SmsTestLabDialog(
                                                 }
                                                 testResult = "Tested: ${fixture.title}"
                                             },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0x337775FF)),
-                                            border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.5f)),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0x4D087F80), contentColor = SoftWhite),
+                                            border = BorderStroke(1.dp, ElectricIndigoLight.copy(alpha = 0.5f)),
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
                                             Text("Run", color = SoftWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -1113,10 +1229,10 @@ fun SetPinDialog(
                                 onDismiss()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = SoftWhite),
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("Save PIN", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Save PIN", color = SoftWhite, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1128,9 +1244,9 @@ fun SetPinDialog(
 fun customTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = SoftWhite,
     unfocusedTextColor = SoftWhite,
-    focusedContainerColor = Color(0x33121218),
-    unfocusedContainerColor = Color(0x220B0B0E),
-    focusedBorderColor = ElectricIndigo,
+    focusedContainerColor = Color(0x660B2940),
+    unfocusedContainerColor = Color(0x66030A12),
+    focusedBorderColor = ElectricIndigoLight,
     unfocusedBorderColor = GlassBorderDefault,
     focusedLabelColor = ElectricIndigoLight,
     unfocusedLabelColor = MutedSilver

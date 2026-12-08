@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.accounting.WalletIntegrityReport
+import com.example.data.model.Money
 import com.example.ui.components.AtmosphericGlassBackground
 import com.example.ui.components.GlassBox
 import com.example.ui.components.ProviderBadge
@@ -57,6 +60,7 @@ import com.example.ui.theme.ObsidianHeroGradient
 import com.example.ui.theme.ObsidianTrack
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
+import com.example.ui.theme.RestrainedYellow
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.SubtleGrey
 import com.example.ui.viewmodel.UiState
@@ -69,7 +73,8 @@ import kotlin.math.abs
 fun AccountsScreen(
     state: UiState,
     isBalancesHidden: Boolean = false,
-    onOpenReconcile: (String) -> Unit
+    onOpenReconcile: (String) -> Unit,
+    onQuickMatchSms: (String) -> Unit = {}
 ) {
     val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.ENGLISH)
 
@@ -147,7 +152,7 @@ fun AccountsScreen(
 
             // Airtel Money Glass Card
             item {
-                val airtelAcc = state.accounts.find { it.provider == "AIRTEL" }
+                val airtelAcc = state.accounts.find { it.provider.equals("AIRTEL", ignoreCase = true) }
                 AccountGlassReconciliationCard(
                     provider = "AIRTEL",
                     accountName = "Airtel Money Zambia",
@@ -155,16 +160,19 @@ fun AccountsScreen(
                     openingBalance = airtelAcc?.openingBalance ?: 0.0,
                     reportedBalance = state.metrics.airtelReportedBalance,
                     calculatedBalance = state.metrics.airtelCalculatedBalance,
+                    diffMinor = state.metrics.airtelReconciliationDiffMinor,
                     hasReportedSms = airtelAcc?.lastReportedBalanceMinor != null,
                     lastUpdate = airtelAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
+                    integrity = state.metrics.airtelIntegrity,
                     hideAmount = isBalancesHidden,
-                    onReconcile = { onOpenReconcile("AIRTEL") }
+                    onReconcile = { onOpenReconcile("AIRTEL") },
+                    onQuickMatchSms = { onQuickMatchSms("AIRTEL") }
                 )
             }
 
             // MTN MoMo Glass Card
             item {
-                val mtnAcc = state.accounts.find { it.provider == "MTN" }
+                val mtnAcc = state.accounts.find { it.provider.equals("MTN", ignoreCase = true) }
                 AccountGlassReconciliationCard(
                     provider = "MTN",
                     accountName = "MTN MoMo Zambia",
@@ -172,10 +180,13 @@ fun AccountsScreen(
                     openingBalance = mtnAcc?.openingBalance ?: 0.0,
                     reportedBalance = state.metrics.mtnReportedBalance,
                     calculatedBalance = state.metrics.mtnCalculatedBalance,
+                    diffMinor = state.metrics.mtnReconciliationDiffMinor,
                     hasReportedSms = mtnAcc?.lastReportedBalanceMinor != null,
                     lastUpdate = mtnAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
+                    integrity = state.metrics.mtnIntegrity,
                     hideAmount = isBalancesHidden,
-                    onReconcile = { onOpenReconcile("MTN") }
+                    onReconcile = { onOpenReconcile("MTN") },
+                    onQuickMatchSms = { onQuickMatchSms("MTN") }
                 )
             }
 
@@ -239,13 +250,16 @@ private fun AccountGlassReconciliationCard(
     openingBalance: Double,
     reportedBalance: Double,
     calculatedBalance: Double,
+    diffMinor: Long,
     hasReportedSms: Boolean,
     lastUpdate: String?,
+    integrity: WalletIntegrityReport? = null,
     hideAmount: Boolean = false,
-    onReconcile: () -> Unit
+    onReconcile: () -> Unit,
+    onQuickMatchSms: () -> Unit = {}
 ) {
-    val diff = reportedBalance - calculatedBalance
-    val isBalanced = !hasReportedSms || abs(diff) < 0.01
+    val diff = Money.toZmw(diffMinor)
+    val isBalanced = !hasReportedSms || diffMinor == 0L
     val netMovement = calculatedBalance - openingBalance
 
     GlassBox(
@@ -386,7 +400,73 @@ private fun AccountGlassReconciliationCard(
                 }
             }
 
+            if (!isBalanced && integrity != null && !hideAmount) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val isChainClean = !integrity.hasChainGaps
+                val noteColor = if (isChainClean) ElectricIndigoLight else RestrainedYellow
+                val diagnosticText = if (integrity.hasChainGaps) {
+                    val gapCount = integrity.chainBreaks.size
+                    val firstGap = integrity.chainBreaks.first()
+                    "$gapCount gap${if (gapCount == 1) "" else "s"} in SMS history (e.g. ${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "recent txn"})."
+                } else if (integrity.impliedOpeningFromLatestSmsMinor != null) {
+                    "All ${integrity.postedTransactionCount} recorded SMS match sequentially. Set starting balance to ${Money.format(integrity.impliedOpeningFromLatestSmsMinor)} or sync below."
+                } else {
+                    null
+                }
+                if (diagnosticText != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(noteColor.copy(alpha = 0.12f))
+                            .border(1.dp, noteColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isChainClean) Icons.Default.Info else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = noteColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = diagnosticText,
+                            color = SoftWhite,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(14.dp))
+
+            if (!isBalanced && hasReportedSms) {
+                Button(
+                    onClick = onQuickMatchSms,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("sync_sms_button_${provider.lowercase()}"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricIndigo,
+                        contentColor = SoftWhite
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (hideAmount) "Sync to Latest SMS Balance" else "Sync to SMS Balance (${Money.formatShort(Money.fromZmw(reportedBalance))})",
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
             OutlinedButton(
                 onClick = onReconcile,

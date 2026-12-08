@@ -1,9 +1,10 @@
 package com.example.data.model
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
-import kotlin.math.roundToLong
 
 /**
  * Exact financial precision utilities.
@@ -17,9 +18,14 @@ import kotlin.math.roundToLong
  */
 object Money {
     const val MINOR_UNITS_PER_ZMW = 100L
+    private val HUNDRED = BigDecimal(100)
 
     fun fromZmw(amountZmw: Double): Long {
-        return (amountZmw * MINOR_UNITS_PER_ZMW).roundToLong()
+        if (!amountZmw.isFinite()) return 0L
+        return BigDecimal.valueOf(amountZmw)
+            .multiply(HUNDRED)
+            .setScale(0, RoundingMode.HALF_UP)
+            .longValueExact()
     }
 
     fun toZmw(minorUnits: Long): Double {
@@ -33,10 +39,33 @@ object Money {
             .replace("K", "", ignoreCase = true)
             .replace(",", "")
             .trim()
-            .trimEnd('.')
-        val d = cleaned.toDoubleOrNull() ?: 0.0
-        return fromZmw(d)
+            .trimEnd('.', ',', ';')
+        if (cleaned.isBlank()) return 0L
+        return try {
+            BigDecimal(cleaned)
+                .multiply(HUNDRED)
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact()
+        } catch (_: Exception) {
+            0L
+        }
     }
+
+    /**
+     * Canonical single-source-of-truth wallet movement formula in exact minor units.
+     * Must match AccountingEngine double-entry posting 1:1.
+     */
+    fun walletDeltaMinor(status: String, direction: String, amountMinor: Long, feeMinor: Long): Long {
+        if ((status != "SUCCESSFUL" && status != "REVERSED") || amountMinor <= 0L) return 0L
+        return when (direction.uppercase(Locale.ENGLISH)) {
+            "CREDIT" -> amountMinor - feeMinor
+            "DEBIT" -> -(amountMinor + feeMinor)
+            else -> 0L
+        }
+    }
+
+    fun walletDeltaMinor(txn: Transaction): Long =
+        walletDeltaMinor(txn.status, txn.direction, txn.amountMinor, txn.feeMinor)
 
     fun format(minorUnits: Long, includeCurrency: Boolean = true): String {
         val symbols = DecimalFormatSymbols(Locale.ENGLISH)

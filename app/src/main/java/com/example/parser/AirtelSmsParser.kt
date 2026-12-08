@@ -16,9 +16,14 @@ object AirtelSmsParser {
         val fallbackTid = SmsMessageClassifier.extractTransactionReference(normalized)
         val fallbackBal = SmsMessageClassifier.extractOptionalBalanceMinor(normalized)
         val fallbackFee = SmsMessageClassifier.extractOptionalFeeMinor(normalized)
-        val fallbackDate = SmsMessageClassifier.extractOptionalDate(normalized)
-        val effectiveFallbackDate = fallbackDate ?: fallbackTimestamp
-        val hasAnyDate = fallbackDate != null || fallbackTimestamp != null
+        val dateWithPrecision = SmsMessageClassifier.extractOptionalDateWithPrecision(normalized)
+        val (resolvedDate, hasAnyDate) = SmsMessageClassifier.resolveTransactionDate(
+            parsedFromSms = dateWithPrecision?.first,
+            hasTimeInSms = dateWithPrecision?.second == true,
+            tid = fallbackTid,
+            fallbackTimestamp = fallbackTimestamp
+        )
+        val effectiveFallbackDate = resolvedDate
 
         // 1. FAILED TRANSACTION
         val pFailed = Pattern.compile(
@@ -360,14 +365,14 @@ object AirtelSmsParser {
 
         // 11. MERCHANT PAYMENT ("PAID ZMW 10.00 to ... Charge ... TID ... Bal ... Date: ...")
         val pMerchant = Pattern.compile(
-            "PAID (?:ZMW|K)?\\s*([\\d,.]+)\\s*(?:ZMW|K)?\\s*to\\s+([^,]+?)\\s+(?:Charge|Fee)\\s*(?:ZMW|K)?\\s*([\\d,.]+)",
+            "PAID (?:ZMW|ZMK|K)?\\s*([\\d,.]+)\\s*(?:ZMW|ZMK|K)?\\s*to\\s+([^,]+?)\\s+(?:Charge|Fee)\\s*(?:is|of|[:=-])?\\s*(?:ZMW|ZMK|K)?\\s*([\\d,.]+)",
             Pattern.CASE_INSENSITIVE
         )
         val mMerchant = pMerchant.matcher(normalized)
         if (mMerchant.find()) {
             val amountMinor = Money.parseToMinor(mMerchant.group(1))
             val merchant = mMerchant.group(2)?.trim()
-            val feeMinor = Money.parseToMinor(mMerchant.group(3))
+            val feeMinor = Money.parseToMinor(mMerchant.group(3)).let { if (it > 0L) it else fallbackFee }
             val category = SmsMessageClassifier.categorizeMerchantOrDescription(merchant, normalized)
             if (amountMinor > 0L) {
                 return ParsedTransaction(
@@ -609,16 +614,17 @@ object AirtelSmsParser {
 
         // 19. Hardened fallback (requires confirmed official TID + action verb + positive currency amount)
         if (SmsMessageClassifier.hasConfirmedFallbackSignal(normalized)) {
-            val amountPattern = Pattern.compile("(?:ZMW|K)\\s*([\\d,.]+)|([\\d,.]+)\\s*(?:ZMW|K)", Pattern.CASE_INSENSITIVE)
+            val amountPattern = Pattern.compile("(?:ZMW|ZMK|K)\\s*(\\d[\\d,]*(?:\\.\\d+)?)|(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:ZMW|ZMK|K)", Pattern.CASE_INSENSITIVE)
             val amtMatcher = amountPattern.matcher(normalized)
             if (amtMatcher.find()) {
                 val amtStr = amtMatcher.group(1) ?: amtMatcher.group(2)
                 val amountMinor = Money.parseToMinor(amtStr)
                 if (amountMinor > 0L) {
                     val isReversal = normalized.contains("reversal", ignoreCase = true) || normalized.contains("reversed", ignoreCase = true)
+                    val isDebitReversal = isReversal && normalized.contains("debited", ignoreCase = true)
                     val isDeposit = normalized.contains("cash deposit", ignoreCase = true) || normalized.contains("deposit of", ignoreCase = true)
                     val isWithdrawal = normalized.contains("withdrawn", ignoreCase = true) || normalized.contains("cash out", ignoreCase = true)
-                    val isIncome = isReversal || isDeposit || normalized.contains("received", ignoreCase = true) || normalized.contains("credited", ignoreCase = true)
+                    val isIncome = (!isDebitReversal && isReversal) || isDeposit || normalized.contains("received", ignoreCase = true) || normalized.contains("credited", ignoreCase = true)
                     val isPayment = normalized.contains("payment", ignoreCase = true) || normalized.contains("paid", ignoreCase = true) || normalized.contains("purchased", ignoreCase = true)
                     val txnType = when {
                         isReversal -> "REVERSAL"
@@ -636,6 +642,7 @@ object AirtelSmsParser {
                         "MERCHANT_PAYMENT" -> SmsMessageClassifier.categorizeMerchantOrDescription(null, normalized, "Merchant Payment")
                         else -> "General Expense"
                     }
+                    val needsManualReview = fallbackTid.isNullOrBlank()
                     return ParsedTransaction(
                         provider = "AIRTEL",
                         transactionType = txnType,
@@ -650,8 +657,8 @@ object AirtelSmsParser {
                         hasExplicitDate = hasAnyDate,
                         rawSms = smsBody,
                         confidence = 0.85f,
-                        requiresReview = true,
-                        reviewReason = "Matched via fallback pattern"
+                        requiresReview = needsManualReview,
+                        reviewReason = if (needsManualReview) "Matched via fallback pattern" else null
                     )
                 }
             }

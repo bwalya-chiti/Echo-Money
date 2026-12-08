@@ -247,7 +247,7 @@ fun BackupRestoreScreen(
                                         modifier = Modifier
                                             .size(42.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0x337775FF))
+                                            .background(Color(0x33087F80))
                                             .border(1.dp, ElectricIndigoLight.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -408,7 +408,7 @@ fun BackupRestoreScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isSelected) ElectricIndigo else Color(0x33141420))
+                                            .background(if (isSelected) ElectricIndigo else Color(0x800B2940))
                                             .border(
                                                 1.dp,
                                                 if (isSelected) ElectricIndigoLight else GlassBorderDefault,
@@ -527,7 +527,7 @@ fun BackupRestoreScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xCC050505)),
+                        .background(Color(0xD9030A12)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -697,7 +697,7 @@ private fun VaultStatBox(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x33121526))
+            .background(Color(0x800B2940))
             .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
             .padding(vertical = 10.dp, horizontal = 8.dp),
         contentAlignment = Alignment.Center
@@ -1090,7 +1090,7 @@ fun PreRestoreInspectionDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x3312172A))
+                        .background(Color(0x800B2940))
                         .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
                         .padding(12.dp)
                 ) {
@@ -1133,7 +1133,7 @@ fun PreRestoreInspectionDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (selectedMode == RestoreMode.FULL_REPLACE) Color(0x337775FF) else Color(0x1AFFFFFF))
+                        .background(if (selectedMode == RestoreMode.FULL_REPLACE) Color(0x38087F80) else Color(0x330B2940))
                         .border(1.dp, if (selectedMode == RestoreMode.FULL_REPLACE) ElectricIndigoLight else GlassBorderDefault, RoundedCornerShape(10.dp))
                         .clickable { onModeSelect(RestoreMode.FULL_REPLACE) }
                         .padding(10.dp)
@@ -1156,7 +1156,7 @@ fun PreRestoreInspectionDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (selectedMode == RestoreMode.SELECTIVE_MERGE) Color(0x337775FF) else Color(0x1AFFFFFF))
+                        .background(if (selectedMode == RestoreMode.SELECTIVE_MERGE) Color(0x38087F80) else Color(0x330B2940))
                         .border(1.dp, if (selectedMode == RestoreMode.SELECTIVE_MERGE) ElectricIndigoLight else GlassBorderDefault, RoundedCornerShape(10.dp))
                         .clickable { onModeSelect(RestoreMode.SELECTIVE_MERGE) }
                         .padding(10.dp)

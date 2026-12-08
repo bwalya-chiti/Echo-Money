@@ -14,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -225,4 +226,52 @@ class DoubleEntryAccountingTest {
         val mtnAcc = repository.getAccounts().find { it.provider == "MTN" }
         assertEquals(18326L, mtnAcc?.openingBalanceMinor)
     }
+
+    @Test
+    fun testReconcileAccount_FollowedByNewSms_UpdatesReportedBalanceCleanly() = runBlocking {
+        val withdrawSms = "You have withdrawn 40.00 ZMW from your mobile money account at on 2026-11-01 11:50:00. Your new balance:143.26 ZMW. Financial Transaction Id: 10978934053."
+        repository.processIncomingSms("MTNMoMo", withdrawSms)
+        repository.reconcileAccount("MTN", 143.26)
+
+        // New SMS arrives with timestamp after Nov 1 (e.g. Nov 2) but earlier than device wall-clock
+        val nextSms = "Yello. You have received ZMW 50.00 from Banda. Your new balance: 193.26 ZMW. Financial Transaction ID: 10979000111. Date: 2026-11-02 09:00:00."
+        repository.processIncomingSms("MTNMoMo", nextSms)
+
+        val mtnAcc = repository.getAccounts().find { it.provider == "MTN" }
+        assertEquals(19326L, mtnAcc?.lastReportedBalanceMinor)
+        assertEquals(19326L, ReconciliationEngine.calculateRunningBalance(db, "MTN"))
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isEmpty())
+    }
+
+    @Test
+    fun testExportImportJson_PreservesBalancesWithoutNullStringCorruption() = runBlocking {
+        repository.updateOpeningBalanceMinor("AIRTEL", 10000L)
+        val sms = "PAID ZMW 25.00 to ZESCO Charge ZMW 0.00, TID MP261101.0900.B11111. Bal ZMW 75.00 Date: 01-November-2026"
+        repository.processIncomingSms("AirtelMoney", sms)
+
+        val json = repository.exportToJson()
+        repository.clearAllData()
+        assertTrue(repository.importFromJson(json))
+
+        val restored = repository.getTransactions().first()
+        assertNull(restored.sender)
+        assertNull(restored.description)
+        assertEquals(7500L, restored.balanceAfterMinor)
+        assertEquals(7500L, ReconciliationEngine.calculateRunningBalance(db, "AIRTEL"))
+        val airtel = repository.getAccounts().find { it.provider == "AIRTEL" }
+        assertEquals(7500L, airtel?.lastReportedBalanceMinor)
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("AIRTEL").isEmpty())
+    }
+
+    @Test
+    fun testHandsFree_AutoApprovesConfidentPendingReviews() = runBlocking {
+        repository.updateOpeningBalanceMinor("MTN", 10000L)
+        val sms = "Yello. You have transferred ZMW 30.00 to Banda (0966222333). Fee: ZMW 1.00. Your new balance: 69.00 ZMW. Financial Transaction ID: 10990001122."
+        val res = repository.processIncomingSms("MTNMoMo", sms, handsFreeAutoPost = true)
+        assertTrue(res is IngestionResult.Success)
+        assertEquals(6900L, ReconciliationEngine.calculateRunningBalance(db, "MTN"))
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isEmpty())
+    }
 }
+
+

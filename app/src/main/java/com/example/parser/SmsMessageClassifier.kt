@@ -57,7 +57,7 @@ object SmsMessageClassifier {
     )
 
     private val OFFICIAL_BALANCE_CHECK = Regex(
-        """\b(?:(?:available|current|new|your)\s+)*(?:Airtel\s+Money|MTN\s+Mobile\s+Money|MTN\s+MoMo|Mobile\s+Money|MoMo)\s+(?:account\s+|wallet\s+|available\s+|current\s+|new\s+)?bal(?:ance)?\s*(?:is(?:\s+now)?|[:=-])\s*(?:ZMW|ZMK|K)?\s*[\d,]+(?:\.\d+)?""",
+        """\b(?:(?:available|current|new|your)\s+)*(?:(?:Airtel\s+Money|MTN\s+(?:Mobile\s+Money|MoMo)|Mobile\s+Money|MoMo)\s+(?:account\s+|wallet\s+|available\s+|current\s+|new\s+)?bal(?:ance)?|(?:account\s+|wallet\s+|available\s+|current\s+|new\s+)?bal(?:ance)?\s+(?:on|for)\s+(?:Airtel\s+Money|MTN\s+(?:Mobile\s+Money|MoMo)|Mobile\s+Money|MoMo))\s*(?:is(?:\s+now)?|[:=-])\s*(?:ZMW|ZMK|K)?\s*[\d,]+(?:\.\d+)?""",
         RegexOption.IGNORE_CASE
     )
 
@@ -67,7 +67,7 @@ object SmsMessageClassifier {
     )
 
     private val CURRENCY_AMOUNT = Regex(
-        """(?:ZMW|ZMK|K)\s*[\d,.]+|[\d,.]+\s*(?:ZMW|ZMK|K)""",
+        """(?:ZMW|ZMK|K)\s*\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s*(?:ZMW|ZMK|K)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -87,6 +87,7 @@ object SmsMessageClassifier {
     fun cleanReference(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         return raw.trim().trimEnd('.', ',', ':', ';', ')', ']', ' ')
+            .uppercase(Locale.ENGLISH)
             .takeIf { it.isNotBlank() }
     }
 
@@ -204,7 +205,17 @@ object SmsMessageClassifier {
     }
 
     private val NON_WALLET_BALANCE_PREFIX_GUARD = Regex(
-        """\b(?:airtime|data|bundle|talktime|main(?:\s+account)?|loan|credit|insufficient|minimum|opening|initial|previous|old|not)\s*$""",
+        """\b(?:airtime|data|bundle|talktime|main(?:\s+account)?|loan|credit|insufficient|minimum|opening|initial|previous|prior|old|not)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val NON_POST_BALANCE_INFIX_GUARD = Regex(
+        """\bbal(?:ance)?\s+(?:before|prior|previous|old|opening|brought\s+forward)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val PREFERRED_POST_BALANCE_MARKER = Regex(
+        """\b(?:new|after|closing|updated|remaining|available|avail\.?|avl\.?|current|curr\.?|cur\.?)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -212,7 +223,10 @@ object SmsMessageClassifier {
         val labelPrefix =
             "(?:Your\\s+(?:(?:new|available|current|closing|updated|remaining)\\s+)*(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*" +
                 "|(?:New|Available|Avail\\.?|Avl\\.?|Current|Curr\\.?|Cur\\.?|Closing|Updated|Remaining|Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|Account|Wallet)\\s+(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*)?" +
-                "bal(?:ance)?(?:\\s+after\\s+(?:this\\s+)?(?:transaction|txn))?(?:\\s+(?:is(?:\\s+now)?|of))?\\s*(?:[:=.-]\\s*)?"
+                "bal(?:ance)?(?:\\s+after\\s+(?:this\\s+)?(?:transaction|txn))?(?:\\s+(?:on|for)\\s+(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo))?(?:\\s+(?:is(?:\\s+now)?|of))?\\s*(?:[:=.-]\\s*)?"
+
+        data class BalanceCandidate(val minor: Long, val priority: Int, val position: Int)
+        val candidates = mutableListOf<BalanceCandidate>()
 
         val currencyPatterns = listOf(
             "$labelPrefix(?:ZMW|ZMK|K)\\s*([\\d,]+(?:\\.\\d+)?)",
@@ -223,15 +237,25 @@ object SmsMessageClassifier {
             while (m.find()) {
                 val contextBefore = normalized.substring(maxOf(0, m.start() - 32), m.start())
                 if (NON_WALLET_BALANCE_PREFIX_GUARD.containsMatchIn(contextBefore)) continue
+                val matchedPhrase = normalized.substring(m.start(), m.end())
+                if (NON_POST_BALANCE_INFIX_GUARD.containsMatchIn(matchedPhrase)) continue
                 val rawNum = m.group(1)?.replace(",", "")?.trim()?.trimEnd('.')
                 if (!rawNum.isNullOrBlank() && rawNum.toDoubleOrNull() != null) {
                     val minor = Money.parseToMinor(rawNum)
-                    if (minor >= 0L) return minor
+                    if (minor >= 0L) {
+                        val priority = if (PREFERRED_POST_BALANCE_MARKER.containsMatchIn(matchedPhrase)) 2 else 1
+                        candidates.add(BalanceCandidate(minor, priority, m.start()))
+                    }
                 }
             }
         }
 
+        if (candidates.isNotEmpty()) {
+            return candidates.maxWithOrNull(compareBy<BalanceCandidate> { it.priority }.thenBy { it.position })?.minor
+        }
+
         // Fallback when SMS omits currency symbol on the balance clause (e.g., "Your new balance is 143.26.")
+        // Requires explicit separator (is/is now/:/=) so period-ended prose ("...new Bal. 10978746895.") is never misread.
         val explicitSeparatorLabelPrefix =
             "(?:Your\\s+(?:(?:new|available|current|closing|updated|remaining)\\s+)*(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*" +
                 "|(?:New|Available|Avail\\.?|Avl\\.?|Current|Curr\\.?|Cur\\.?|Closing|Updated|Remaining|Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|Account|Wallet)\\s+(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|account|wallet)\\s+)*)?" +
@@ -241,20 +265,29 @@ object SmsMessageClassifier {
         while (mNoCurrency.find()) {
             val contextBefore = normalized.substring(maxOf(0, mNoCurrency.start() - 32), mNoCurrency.start())
             if (NON_WALLET_BALANCE_PREFIX_GUARD.containsMatchIn(contextBefore)) continue
-            val rawNum = mNoCurrency.group(1)?.replace(",", "")?.trim()?.trimEnd('.')
-            if (!rawNum.isNullOrBlank() && rawNum.toDoubleOrNull() != null) {
+            val matchedPhrase = normalized.substring(mNoCurrency.start(), mNoCurrency.end())
+            if (NON_POST_BALANCE_INFIX_GUARD.containsMatchIn(matchedPhrase)) continue
+            val rawNum = mNoCurrency.group(1)?.replace(",", "")?.trim()?.trimEnd('.') ?: continue
+            val digitsOnly = rawNum.replace(".", "")
+            // Guard against phone numbers / integer TIDs lacking decimals
+            if (!rawNum.contains('.') && digitsOnly.length >= 8) continue
+            if (rawNum.toDoubleOrNull() != null) {
                 val minor = Money.parseToMinor(rawNum)
-                if (minor >= 0L) return minor
+                if (minor >= 0L) {
+                    val priority = if (PREFERRED_POST_BALANCE_MARKER.containsMatchIn(matchedPhrase)) 2 else 1
+                    candidates.add(BalanceCandidate(minor, priority, mNoCurrency.start()))
+                }
             }
         }
 
-        return null
+        return candidates.maxWithOrNull(compareBy<BalanceCandidate> { it.priority }.thenBy { it.position })?.minor
     }
 
     fun extractOptionalFeeMinor(normalized: String): Long {
         val patterns = listOf(
-            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Charges?|Fee)\\s*:?\\s*(?:ZMW|K)\\s*([\\d,.]+)",
-            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Charges?|Fee)\\s*:?\\s*([\\d,.]+)\\s*(?:ZMW|K)"
+            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Service\\s+Charges?|Charges?|Fee)\\s*(?:is|of|[:=-])?\\s*(?:ZMW|ZMK|K)\\s*(\\d[\\d,]*(?:\\.\\d+)?)",
+            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Service\\s+Charges?|Charges?|Fee)\\s*(?:is|of|[:=-])?\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:ZMW|ZMK|K)\\b",
+            "(?:ZMW|ZMK|K)\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:fee|charge)\\b"
         )
         for (regex in patterns) {
             val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
@@ -266,21 +299,98 @@ object SmsMessageClassifier {
     }
 
     fun extractOptionalDate(normalized: String): Long? {
-        val dateCandidatePatterns = listOf(
+        return extractOptionalDateWithPrecision(normalized)?.first
+    }
+
+    fun extractOptionalDateWithPrecision(normalized: String): Pair<Long, Boolean>? {
+        val dateTimePatterns = listOf(
             "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?)",
             "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2})",
-            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{2}[/-]\\d{2}[/-]\\d{2,4}(?:\\s+\\d{2}:\\d{2}(?::\\d{2})?)?)",
-            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{1,2}-[A-Za-z]{3,9}-\\d{2,4}(?:\\s+\\d{2}:\\d{2}(?::\\d{2})?)?)",
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{2}[/-]\\d{2}[/-]\\d{2,4}\\s+\\d{2}:\\d{2}(?::\\d{2})?)",
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{1,2}-[A-Za-z]{3,9}-\\d{2,4}\\s+\\d{2}:\\d{2}(?::\\d{2})?)",
             "\\b(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?)\\b"
         )
-        for (regex in dateCandidatePatterns) {
+        for (regex in dateTimePatterns) {
             val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
             if (m.find()) {
                 val parsed = parseDateOrNull(m.group(1))
-                if (parsed != null) return parsed
+                if (parsed != null) return parsed to true
+            }
+        }
+        val dateOnlyPatterns = listOf(
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{2}[/-]\\d{2}[/-]\\d{2,4})",
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{1,2}-[A-Za-z]{3,9}-\\d{2,4})",
+            "(?:Date|as at|at on|on|at)\\s*:?\\s*(\\d{4}-\\d{2}-\\d{2})"
+        )
+        for (regex in dateOnlyPatterns) {
+            val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
+            if (m.find()) {
+                val parsed = parseDateOrNull(m.group(1))
+                if (parsed != null) return parsed to false
             }
         }
         return null
+    }
+
+    /**
+     * Parses standard Airtel TID timestamp prefix e.g. MP261101.0843.A95608 -> 2026-11-01 08:43:00.
+     */
+    fun parseTidTimestamp(tid: String?): Long? {
+        if (tid.isNullOrBlank()) return null
+        val m = Pattern.compile("^[A-Z]{2}(\\d{2})(\\d{2})(\\d{2})\\.(\\d{2})(\\d{2})\\.", Pattern.CASE_INSENSITIVE).matcher(tid.trim())
+        if (!m.find()) return null
+        return try {
+            val year = 2000 + m.group(1)!!.toInt()
+            val month = m.group(2)!!.toInt()
+            val day = m.group(3)!!.toInt()
+            val hour = m.group(4)!!.toInt()
+            val minute = m.group(5)!!.toInt()
+            if (month !in 1..12 || day !in 1..31 || hour !in 0..23 || minute !in 0..59) return null
+            java.util.Calendar.getInstance().apply {
+                set(year, month - 1, day, hour, minute, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Resolves an accurate transaction timestamp, enriching date-only SMS strings (like "Date: 01-November-2026")
+     * with same-day time-of-day from [fallbackTimestamp] or embedded Airtel TID so same-day SMS preserve chronological order.
+     */
+    fun resolveTransactionDate(
+        parsedFromSms: Long?,
+        hasTimeInSms: Boolean,
+        tid: String?,
+        fallbackTimestamp: Long?
+    ): Pair<Long?, Boolean> {
+        if (parsedFromSms != null) {
+            if (hasTimeInSms) return parsedFromSms to true
+            val smsCal = java.util.Calendar.getInstance().apply { timeInMillis = parsedFromSms }
+            // Check same-day fallbackTimestamp first (has exact inbox seconds)
+            if (fallbackTimestamp != null) {
+                val fbCal = java.util.Calendar.getInstance().apply { timeInMillis = fallbackTimestamp }
+                if (smsCal.get(java.util.Calendar.YEAR) == fbCal.get(java.util.Calendar.YEAR) &&
+                    smsCal.get(java.util.Calendar.DAY_OF_YEAR) == fbCal.get(java.util.Calendar.DAY_OF_YEAR)
+                ) {
+                    return fallbackTimestamp to true
+                }
+            }
+            // Otherwise check same-day TID time (e.g. MP261101.0843 -> 08:43)
+            val tidTs = parseTidTimestamp(tid)
+            if (tidTs != null) {
+                val tidCal = java.util.Calendar.getInstance().apply { timeInMillis = tidTs }
+                if (smsCal.get(java.util.Calendar.YEAR) == tidCal.get(java.util.Calendar.YEAR) &&
+                    smsCal.get(java.util.Calendar.DAY_OF_YEAR) == tidCal.get(java.util.Calendar.DAY_OF_YEAR)
+                ) {
+                    return tidTs to true
+                }
+            }
+            return parsedFromSms to true
+        }
+        if (fallbackTimestamp != null) return fallbackTimestamp to true
+        return null to false
     }
 
     fun splitTrailingDate(raw: String?): Pair<String, Long?> {

@@ -145,7 +145,9 @@ fun PinLockScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("MONEY", color = ElectricIndigoLight, fontFamily = DisplayFontFamily, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("Track. Monitor. Manage.", color = ElectricIndigoLight.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text("Enter your 4-digit PIN to unlock", color = MutedSilver, style = MaterialTheme.typography.bodySmall)
 
                     Spacer(modifier = Modifier.height(26.dp))

@@ -81,6 +81,7 @@ fun ReviewCentreScreen(
     uiState: UiState,
     onResolveReview: (Long, Boolean, String?) -> Unit,
     onResolveDiscrepancy: (Long, String) -> Unit,
+    onApproveAllReviews: () -> Unit = {},
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {}
 ) {
@@ -149,6 +150,26 @@ fun ReviewCentreScreen(
                         description = "No transactions need checking right now. All messages were read clearly."
                     )
                 } else {
+                    if (uiState.reviewItems.size > 1) {
+                        Button(
+                            onClick = onApproveAllReviews,
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("approve_all_reviews_button")
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Approve All (${uiState.reviewItems.size})",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),

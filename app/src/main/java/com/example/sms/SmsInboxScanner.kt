@@ -34,6 +34,8 @@ object SmsInboxScanner {
             return@withContext InboxScanResult(permissionMissing = true)
         }
 
+        val handsFree = com.example.security.SecurityManager(context.applicationContext).isHandsFreeProcessingEnabled()
+
         var scanned = 0
         var imported = 0
         var balanceUpdates = 0
@@ -70,7 +72,7 @@ object SmsInboxScanner {
                     if (SmsMessageClassifier.isNonTransactionalMessage(sender, body)) continue
 
                     scanned++
-                    when (repository.processIncomingSms(sender, body, timestamp)) {
+                    when (repository.processIncomingSms(sender, body, timestamp, handsFreeAutoPost = handsFree)) {
                         is IngestionResult.Success,
                         is IngestionResult.Merged,
                         is IngestionResult.ReviewNeeded -> imported++
@@ -84,6 +86,11 @@ object SmsInboxScanner {
             return@withContext InboxScanResult(permissionMissing = true)
         } catch (_: Exception) {
             // Leave partial progress safe
+        }
+
+        val autoApproved = if (handsFree) repository.autoApproveConfidentReviews() else 0
+        if (imported > 0 || balanceUpdates > 0 || autoApproved > 0) {
+            repository.verifyAndRepairLedger()
         }
 
         InboxScanResult(

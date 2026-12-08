@@ -114,12 +114,12 @@ private val CATEGORY_ORDER = listOf(
 
 fun categoryColorForChart(category: String): Color {
     return when (category) {
-        "Airtime & Data" -> NeonCyan
-        "Bills & Utilities" -> Color(0xFFFFB300)
-        "Transfers & P2P" -> Color(0xFF9E86FF)
-        "Merchant & Retail" -> Color(0xFFFF4081)
-        "Cash Withdrawals" -> CashTeal
-        else -> Color(0xFFBA68C8)
+        "Airtime & Data" -> Color(0xFF24D6CE)       // Electric Turquoise
+        "Bills & Utilities" -> Color(0xFFF59E0B)    // Reversal / Utility Amber
+        "Transfers & P2P" -> Color(0xFF38BDF8)      // Ocean Azure
+        "Merchant & Retail" -> Color(0xFFEF4444)    // Signal Red
+        "Cash Withdrawals" -> Color(0xFF10B981)     // Emerald Green
+        else -> Color(0xFF8CA6B5)                   // Muted Blue Grey
     }
 }
 
@@ -402,7 +402,7 @@ fun SpendingBarChartCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x6612121C))
+                    .background(Color(0x99030A12))
                     .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -679,8 +679,8 @@ fun SpendingBarChartCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x55181929))
-                            .border(1.dp, NeonCyan.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .background(Color(0x990B2940))
+                            .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                             .padding(12.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

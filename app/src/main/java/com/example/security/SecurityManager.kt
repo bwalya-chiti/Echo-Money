@@ -64,6 +64,36 @@ class SecurityManager(context: Context) {
             .apply()
     }
 
+    fun isSoundNotificationsEnabled(): Boolean {
+        return prefs.getBoolean(KEY_SOUND_NOTIFICATIONS, true)
+    }
+
+    fun setSoundNotificationsEnabled(enabled: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_SOUND_NOTIFICATIONS, enabled)
+            .apply()
+    }
+
+    fun isHandsFreeProcessingEnabled(): Boolean {
+        return prefs.getBoolean(KEY_HANDS_FREE_PROCESSING, true)
+    }
+
+    fun setHandsFreeProcessingEnabled(enabled: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_HANDS_FREE_PROCESSING, enabled)
+            .apply()
+    }
+
+    fun hasRequestedInitialPermissions(): Boolean {
+        return prefs.getBoolean(KEY_INITIAL_PERMISSIONS_REQUESTED, false)
+    }
+
+    fun markInitialPermissionsRequested() {
+        prefs.edit()
+            .putBoolean(KEY_INITIAL_PERMISSIONS_REQUESTED, true)
+            .apply()
+    }
+
     fun unlockWithBiometrics(): Boolean {
         _isLocked.value = false
         return true
@@ -97,6 +127,10 @@ class SecurityManager(context: Context) {
     }
 
     companion object {
+        const val PREFS_NAME = "echo_security_prefs"
+        const val KEY_SOUND_NOTIFICATIONS = "sound_notifications_enabled"
+        const val KEY_HANDS_FREE_PROCESSING = "hands_free_processing_enabled"
+        private const val KEY_INITIAL_PERMISSIONS_REQUESTED = "initial_permissions_requested"
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"

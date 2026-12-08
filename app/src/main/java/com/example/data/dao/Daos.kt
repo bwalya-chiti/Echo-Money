@@ -57,6 +57,9 @@ interface AccountDao {
     @Query("UPDATE accounts SET openingBalanceMinor = 0, lastReportedBalanceMinor = NULL, lastBalanceUpdate = NULL, isReconciled = 1, reconciledAt = NULL WHERE provider = :provider")
     suspend fun resetAccountBalances(provider: String)
 
+    @Query("UPDATE accounts SET isReconciled = :isReconciled WHERE provider = :provider")
+    suspend fun updateIsReconciled(provider: String, isReconciled: Boolean)
+
     suspend fun updateLastReportedBalance(provider: String, balance: Double, timestamp: Long) {
         updateLastReportedBalanceMinor(provider, com.example.data.model.Money.fromZmw(balance), timestamp)
     }
@@ -80,8 +83,11 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getTransactionById(id: Long): Transaction?
 
-    @Query("SELECT * FROM transactions WHERE provider = :provider AND transactionReference = :reference LIMIT 1")
+    @Query("SELECT * FROM transactions WHERE UPPER(provider) = UPPER(:provider) AND UPPER(transactionReference) = UPPER(:reference) LIMIT 1")
     suspend fun getTransactionByReference(provider: String, reference: String): Transaction?
+
+    @Query("SELECT * FROM transactions WHERE UPPER(provider) = UPPER(:provider) AND UPPER(transactionReference) = UPPER(:reference)")
+    suspend fun getTransactionsByReference(provider: String, reference: String): List<Transaction>
 
     @Query("SELECT * FROM transactions WHERE needsReview = 1 ORDER BY transactionDate DESC")
     fun getTransactionsNeedingReviewFlow(): Flow<List<Transaction>>
@@ -95,10 +101,10 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE provider = :oppositeProvider AND amountMinor = :amountMinor AND isInternalTransfer = 0 AND transactionDate BETWEEN :startTime AND :endTime LIMIT 1")
     suspend fun findPotentialOppositeTransfer(oppositeProvider: String, amountMinor: Long, startTime: Long, endTime: Long): Transaction?
 
-    @Query("SELECT * FROM transactions WHERE provider = :oppositeProvider AND (transactionReference = :reference OR description LIKE '%' || :reference || '%') LIMIT 1")
+    @Query("SELECT * FROM transactions WHERE provider = :oppositeProvider AND (UPPER(transactionReference) = UPPER(:reference) OR UPPER(description) LIKE '%' || UPPER(:reference) || '%') LIMIT 1")
     suspend fun findMatchingTransferByReferenceOrNote(oppositeProvider: String, reference: String): Transaction?
 
-    @Query("SELECT * FROM transactions WHERE provider = :provider AND (transactionReference = :reference OR id = :id) LIMIT 1")
+    @Query("SELECT * FROM transactions WHERE UPPER(provider) = UPPER(:provider) AND (UPPER(transactionReference) = UPPER(:reference) OR id = :id) LIMIT 1")
     suspend fun findTransactionForReversal(provider: String, reference: String, id: Long = -1L): Transaction?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -143,6 +149,12 @@ interface JournalDao {
     @Query("SELECT * FROM journal_entries WHERE transactionId = :transactionId LIMIT 1")
     suspend fun getJournalEntryForTransaction(transactionId: Long): JournalEntry?
 
+    @Query("SELECT * FROM journal_entries WHERE transactionId = :transactionId")
+    suspend fun getJournalEntriesForTransaction(transactionId: Long): List<JournalEntry>
+
+    @Query("SELECT * FROM journal_entries ORDER BY entryDate DESC")
+    suspend fun getAllJournalEntries(): List<JournalEntry>
+
     @Query("SELECT COUNT(*) FROM journal_entries")
     suspend fun getJournalEntryCount(): Int
 
@@ -157,6 +169,9 @@ interface JournalDao {
         deleteJournalLinesForTransaction(transactionId)
         deleteJournalEntryForTransaction(transactionId)
     }
+
+    @Query("DELETE FROM journal_entries WHERE transactionId IS NOT NULL AND transactionId NOT IN (SELECT id FROM transactions)")
+    suspend fun deleteOrphanedJournalEntries()
 
     @Query("DELETE FROM journal_lines WHERE journalEntryId NOT IN (SELECT id FROM journal_entries)")
     suspend fun deleteOrphanedJournalLines()

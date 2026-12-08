@@ -249,4 +249,22 @@ class LedgerReconciliationTest {
         assertEquals(24326L, accounts.find { it.provider == "MTN" }?.lastReportedBalanceMinor)
         assertEquals(12050L, accounts.find { it.provider == "AIRTEL" }?.lastReportedBalanceMinor)
     }
+
+    @Test
+    fun testReversalSharingReference_IsNotSwallowedByLevel2Merge() = runBlocking {
+        repository.updateOpeningBalanceMinor("MTN", 10000L)
+        val debitSms = "Yello. You have transferred ZMW 40.00 to Banda (0966111222). Fee: ZMW 1.00. Your new balance: 59.00 ZMW. Financial Transaction ID: 10988887777."
+        val res1 = repository.processIncomingSms("MTNMoMo", debitSms)
+        assertTrue(res1 is IngestionResult.Success)
+
+        // Suppose reversal cites the same transaction reference (or shares ref) with opposite direction CREDIT
+        val reversalSms = "Yello. Reversal of ZMW 40.00 for transaction 10988887777 has been completed. Your new balance: 99.00 ZMW. Financial Transaction ID: 10988887777."
+        val res2 = repository.processIncomingSms("MTNMoMo", reversalSms)
+        assertTrue("Opposite-direction reversal must not be swallowed as duplicate", res2 is IngestionResult.Success)
+
+        assertEquals(2, repository.getTransactions().size)
+        assertEquals(9900L, com.example.data.accounting.ReconciliationEngine.calculateRunningBalance(db, "MTN"))
+        assertTrue(db.reconciliationDiscrepancyDao().getUnresolvedDiscrepanciesForProvider("MTN").isEmpty())
+    }
 }
+

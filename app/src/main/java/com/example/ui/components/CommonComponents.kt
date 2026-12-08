@@ -76,6 +76,18 @@ import com.example.ui.theme.RestrainedYellow
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.SubtleGrey
 
+import com.example.ui.theme.DeepBlack
+import com.example.ui.theme.DeepOceanBlue
+import com.example.ui.theme.ElectricTurquoise
+import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.EmeraldTeal
+import com.example.ui.theme.GlassBlue
+import com.example.ui.theme.IceWhite
+import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.MutedBlueGrey
+import com.example.ui.theme.ReversalAmber
+import com.example.ui.theme.SignalRed
+
 @Composable
 fun AtmosphericGlassBackground(
     modifier: Modifier = Modifier,
@@ -85,40 +97,44 @@ fun AtmosphericGlassBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(AbsoluteBlack)
+            .background(
+                Brush.verticalGradient(
+                    listOf(MidnightNavy, Color(0xFF071C32), MidnightNavy)
+                )
+            )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val width = size.width
             val height = size.height
 
-            // Top-right Electric Indigo ambient aura
+            // Soft Electric Turquoise top-right ambient illumination
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(ElectricIndigo.copy(alpha = 0.14f), Color.Transparent),
+                    colors = listOf(ElectricTurquoise.copy(alpha = 0.13f), Color.Transparent),
                     center = Offset(width * 0.88f, height * 0.08f),
                     radius = width * 0.72f
                 )
             )
 
-            // Bottom-left faint Cash Teal atmospheric glow
+            // Subtle Emerald Teal & Deep Ocean Blue lower depth wash
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(CashTeal.copy(alpha = 0.06f), Color.Transparent),
+                    colors = listOf(EmeraldTeal.copy(alpha = 0.12f), Color.Transparent),
                     center = Offset(width * 0.12f, height * 0.72f),
-                    radius = width * 0.65f
+                    radius = width * 0.68f
                 )
             )
 
-            // Subtle geometric obsidian rings (replaces noisy raster watermark)
+            // Geometric sonar echo rings in restrained turquoise
             val ringCenter = Offset(width * 0.85f, height * 0.10f)
             drawCircle(
-                color = Color.White.copy(alpha = 0.025f),
+                color = IceWhite.copy(alpha = 0.03f),
                 radius = width * 0.36f,
                 center = ringCenter,
                 style = Stroke(width = 1.dp.toPx())
             )
             drawCircle(
-                color = ElectricIndigo.copy(alpha = 0.04f),
+                color = ElectricTurquoise.copy(alpha = 0.055f),
                 radius = width * 0.54f,
                 center = ringCenter,
                 style = Stroke(width = 1.dp.toPx())
@@ -280,17 +296,17 @@ fun FilterChipItem(
     modifier: Modifier = Modifier
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (isSelected) ElectricIndigo else Color(0x99141520),
+        targetValue = if (isSelected) EmeraldTeal else DeepOceanBlue.copy(alpha = 0.85f),
         animationSpec = tween(180),
         label = "chip_bg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) ElectricIndigoLight else GlassBorderDefault,
+        targetValue = if (isSelected) ElectricTurquoise else GlassBorderDefault,
         animationSpec = tween(180),
         label = "chip_border"
     )
     val textColor by animateColorAsState(
-        targetValue = if (isSelected) Color.White else MutedSilver,
+        targetValue = if (isSelected) IceWhite else MutedBlueGrey,
         animationSpec = tween(180),
         label = "chip_text"
     )
@@ -395,24 +411,27 @@ fun TransactionDirectionAvatar(
     modifier: Modifier = Modifier
 ) {
     val isFailed = transaction.status == "FAILED"
-    val isIncome = transaction.direction == "CREDIT" && !transaction.isInternalTransfer && transaction.transactionType != "LOAN_DISBURSEMENT"
+    val isReversal = transaction.transactionType == "REVERSAL" || transaction.transactionType == "REFUND"
+    val isNeutral = isFailed || transaction.transactionType == "BALANCE_UPDATE" || transaction.direction == "NONE"
+    val isIncome = transaction.direction == "CREDIT" && !transaction.isInternalTransfer && transaction.transactionType != "LOAN_DISBURSEMENT" && !isReversal
     val isWithdrawal = transaction.transactionType == "CASH_WITHDRAWAL"
     val isLoan = transaction.transactionType == "LOAN_DISBURSEMENT" || transaction.transactionType == "LOAN_REPAYMENT"
 
     val (icon, tint) = when {
-        isFailed -> Icons.Default.Close to MutedSilver
-        transaction.isInternalTransfer -> Icons.Default.SwapHoriz to ElectricIndigoLight
-        isWithdrawal -> Icons.Default.Payments to CashTeal
-        isLoan -> Icons.Default.AccountBalance to RestrainedYellow
-        isIncome -> Icons.Default.ArrowDownward to RestrainedGreen
-        else -> Icons.Default.ArrowUpward to RestrainedRed
+        isNeutral -> Icons.Default.Close to MutedBlueGrey
+        isReversal -> Icons.Default.SwapHoriz to ReversalAmber
+        transaction.isInternalTransfer -> Icons.Default.SwapHoriz to ElectricTurquoise
+        isWithdrawal -> Icons.Default.Payments to SignalRed
+        isLoan -> Icons.Default.AccountBalance to ReversalAmber
+        isIncome -> Icons.Default.ArrowDownward to EmeraldGreen
+        else -> Icons.Default.ArrowUpward to SignalRed
     }
 
     val providerColor = when (transaction.provider.uppercase()) {
         "AIRTEL" -> AirtelRed
         "MTN" -> MtnYellow
         "CASH" -> CashTeal
-        else -> ElectricIndigoLight
+        else -> ElectricTurquoise
     }
 
     Box(modifier = modifier.size(42.dp)) {
@@ -420,8 +439,8 @@ fun TransactionDirectionAvatar(
             modifier = Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(tint.copy(alpha = 0.14f))
-                .border(1.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                .background(tint.copy(alpha = 0.16f))
+                .border(1.dp, tint.copy(alpha = 0.34f), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -437,7 +456,7 @@ fun TransactionDirectionAvatar(
                 .align(Alignment.BottomEnd)
                 .size(12.dp)
                 .clip(CircleShape)
-                .background(AbsoluteBlack)
+                .background(MidnightNavy)
                 .padding(2.dp)
                 .clip(CircleShape)
                 .background(providerColor)
@@ -454,19 +473,24 @@ fun TransactionRowCard(
     hideAmount: Boolean = false
 ) {
     val isFailed = transaction.status == "FAILED"
-    val isIncome = transaction.direction == "CREDIT" && !transaction.isInternalTransfer
+    val isReversal = transaction.transactionType == "REVERSAL" || transaction.transactionType == "REFUND"
+    val isNeutral = isFailed || transaction.transactionType == "BALANCE_UPDATE" || transaction.direction == "NONE"
+    val isIncome = transaction.direction == "CREDIT" && !transaction.isInternalTransfer && !isReversal
     val isWithdrawal = transaction.transactionType == "CASH_WITHDRAWAL"
     val isLoan = transaction.transactionType == "LOAN_DISBURSEMENT"
 
     val amountColor = when {
-        isFailed -> MutedSilver
-        transaction.isInternalTransfer -> ElectricIndigoLight
-        isWithdrawal -> CashTeal
-        isIncome -> RestrainedGreen
-        else -> RestrainedRed
+        isNeutral -> MutedBlueGrey
+        isReversal -> ReversalAmber
+        transaction.isInternalTransfer -> ElectricTurquoise
+        isWithdrawal -> SignalRed
+        isIncome -> EmeraldGreen
+        else -> SignalRed
     }
     val prefix = when {
         isFailed -> "✕ "
+        isNeutral -> ""
+        isReversal -> "↺ "
         transaction.isInternalTransfer -> "⇄ "
         isWithdrawal -> "⇊ "
         isIncome -> "+ "
@@ -571,10 +595,11 @@ fun TransactionRowCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 when {
-                    isFailed -> Text("FAILED", color = RestrainedRed, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    transaction.isInternalTransfer -> Text("Internal", color = ElectricIndigoLight, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    isWithdrawal -> Text("Cash Out", color = CashTeal, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    isLoan -> Text("Loan", color = RestrainedYellow, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    isFailed -> Text("FAILED", color = SignalRed, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    isReversal -> Text("Reversal", color = ReversalAmber, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    transaction.isInternalTransfer -> Text("Internal", color = ElectricTurquoise, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    isWithdrawal -> Text("Cash Out", color = SignalRed.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    isLoan -> Text("Loan", color = ReversalAmber, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     transaction.fee > 0 -> Text("+K${"%.2f".format(transaction.fee)} fee", color = SubtleGrey, fontSize = 10.sp)
                     !showReference && !transaction.transactionReference.isNullOrBlank() && transaction.balanceAfterMinor == null -> Text(
                         transaction.transactionReference.take(10),

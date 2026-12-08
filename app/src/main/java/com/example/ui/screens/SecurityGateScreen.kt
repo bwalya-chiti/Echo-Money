@@ -134,7 +134,7 @@ fun SecurityGateScreen(
                             .fillMaxWidth()
                             .height(54.dp)
                             .testTag("authenticate_reveal_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = SoftWhite),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.Default.Fingerprint, contentDescription = null)

@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.data.AppDatabase
 import com.example.data.accounting.AccountingEngine
 import com.example.data.accounting.ReconciliationEngine
@@ -8,7 +9,6 @@ import com.example.data.model.AppSetting
 import com.example.data.model.AuditEvent
 import com.example.data.model.Category
 import com.example.data.model.InternalTransfer
-import com.example.data.model.JournalEntry
 import com.example.data.model.JournalLine
 import com.example.data.model.Money
 import com.example.data.model.ReconciliationDiscrepancy
@@ -20,13 +20,14 @@ import com.example.parser.SmsMessageClassifier
 import com.example.parser.SmsParsingEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 sealed class IngestionResult {
     data class Success(val transaction: Transaction, val isInternalTransfer: Boolean) : IngestionResult()
@@ -40,6 +41,8 @@ sealed class IngestionResult {
 }
 
 class TransactionRepository(private val database: AppDatabase) {
+
+    private val ledgerMutex = Mutex()
 
     private val accountDao = database.accountDao()
     private val transactionDao = database.transactionDao()
@@ -70,62 +73,96 @@ class TransactionRepository(private val database: AppDatabase) {
     }
 
     suspend fun verifyAndRepairLedger() = withContext(Dispatchers.IO) {
-        ReconciliationEngine.repairAndSyncLedger(database)
+        ledgerMutex.withLock {
+            database.withTransaction {
+                ReconciliationEngine.repairAndSyncLedger(database)
+            }
+        }
     }
 
-    suspend fun updateOpeningBalance(provider: String, balance: Double) = withContext(Dispatchers.IO) {
-        val normalizedProvider = provider.uppercase().trim()
-        ReconciliationEngine.repairAndSyncLedger(database)
-        val minor = Money.fromZmw(balance)
-        accountDao.updateOpeningBalanceMinor(normalizedProvider, minor)
-        val account = accountDao.getAccountByProvider(normalizedProvider)
-        if (account?.lastReportedBalanceMinor != null) {
+    suspend fun updateOpeningBalance(provider: String, balance: Double) =
+        updateOpeningBalanceMinor(provider, Money.fromZmw(balance))
+
+    suspend fun updateOpeningBalanceMinor(provider: String, minor: Long) = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val normalizedProvider = provider.uppercase(Locale.ENGLISH).trim()
+                ReconciliationEngine.repairAndSyncLedger(database)
+                accountDao.updateOpeningBalanceMinor(normalizedProvider, minor)
+                val account = accountDao.getAccountByProvider(normalizedProvider)
+                if (account?.lastReportedBalanceMinor != null) {
+                    ReconciliationEngine.auditBalanceAgainstSms(
+                        database,
+                        normalizedProvider,
+                        account.lastReportedBalanceMinor,
+                        "MANUAL_OPENING_UPDATE",
+                        System.currentTimeMillis()
+                    )
+                } else {
+                    accountDao.updateIsReconciled(normalizedProvider, true)
+                    discrepancyDao.resolveAllForProvider(
+                        normalizedProvider,
+                        "Starting balance updated to ${Money.format(minor)}"
+                    )
+                }
+                auditEventDao.insertAuditEvent(
+                    AuditEvent(
+                        eventType = "OPENING_BALANCE_UPDATED",
+                        recordTable = "accounts",
+                        recordId = null,
+                        details = "Opening balance for $normalizedProvider set to ${Money.format(minor)}"
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun reconcileAccount(provider: String, targetBalance: Double) =
+        reconcileAccountMinor(provider, Money.fromZmw(targetBalance))
+
+    suspend fun reconcileAccountMinor(provider: String, targetMinor: Long) = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val normalizedProvider = provider.uppercase(Locale.ENGLISH).trim()
+                ReconciliationEngine.repairAndSyncLedger(database)
+                val netMovementMinor = ReconciliationEngine.calculateNetLedgerMovementMinor(database, normalizedProvider)
+                val neededOpeningMinor = targetMinor - netMovementMinor
+                val now = System.currentTimeMillis()
+
+                accountDao.updateOpeningBalanceMinor(normalizedProvider, neededOpeningMinor)
+                accountDao.markReconciledMinor(normalizedProvider, targetMinor, now)
+                // Preserve existing SMS timestamp anchor instead of overwriting with 'now',
+                // so future SMS arriving with carrier clock skew or same-day timestamps still update lastReportedBalanceMinor cleanly.
+                discrepancyDao.resolveAllForProvider(
+                    normalizedProvider,
+                    "Reconciled to ${Money.format(targetMinor)} (opening adjusted to ${Money.format(neededOpeningMinor)})"
+                )
+                auditEventDao.insertAuditEvent(
+                    AuditEvent(
+                        eventType = "RECONCILED",
+                        recordTable = "accounts",
+                        recordId = null,
+                        details = "Account $normalizedProvider reconciled to ${Money.format(targetMinor)} (opening balance set to ${Money.format(neededOpeningMinor)})"
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun reAuditAccountIfNeeded(provider: String, reference: String?, timestamp: Long) {
+        val normalizedProvider = provider.uppercase(Locale.ENGLISH).trim()
+        val account = accountDao.getAccountByProvider(normalizedProvider) ?: return
+        if (account.lastReportedBalanceMinor != null) {
             ReconciliationEngine.auditBalanceAgainstSms(
                 database,
                 normalizedProvider,
                 account.lastReportedBalanceMinor,
-                "MANUAL_OPENING_UPDATE",
-                System.currentTimeMillis()
+                reference,
+                timestamp
             )
         } else {
-            discrepancyDao.resolveAllForProvider(
-                normalizedProvider,
-                "Starting balance updated to ${Money.format(minor)}"
-            )
+            accountDao.updateIsReconciled(normalizedProvider, true)
         }
-        auditEventDao.insertAuditEvent(
-            AuditEvent(
-                eventType = "OPENING_BALANCE_UPDATED",
-                recordTable = "accounts",
-                recordId = null,
-                details = "Opening balance for $normalizedProvider set to ${Money.format(minor)}"
-            )
-        )
-    }
-
-    suspend fun reconcileAccount(provider: String, targetBalance: Double) = withContext(Dispatchers.IO) {
-        val normalizedProvider = provider.uppercase().trim()
-        ReconciliationEngine.repairAndSyncLedger(database)
-        val targetMinor = Money.fromZmw(targetBalance)
-        val netMovementMinor = ReconciliationEngine.calculateNetLedgerMovementMinor(database, normalizedProvider)
-        val neededOpeningMinor = targetMinor - netMovementMinor
-        val now = System.currentTimeMillis()
-
-        accountDao.updateOpeningBalanceMinor(normalizedProvider, neededOpeningMinor)
-        accountDao.markReconciledMinor(normalizedProvider, targetMinor, now)
-        appSettingDao.setSetting(AppSetting("last_explicit_balance_ts_$normalizedProvider", now.toString()))
-        discrepancyDao.resolveAllForProvider(
-            normalizedProvider,
-            "Manually reconciled to ${Money.format(targetMinor)} (opening adjusted to ${Money.format(neededOpeningMinor)})"
-        )
-        auditEventDao.insertAuditEvent(
-            AuditEvent(
-                eventType = "RECONCILED",
-                recordTable = "accounts",
-                recordId = null,
-                details = "Account $normalizedProvider reconciled to ${Money.format(targetMinor)} (opening balance set to ${Money.format(neededOpeningMinor)})"
-            )
-        )
     }
 
     private suspend fun updateReportedBalanceAndAuditIfCurrent(
@@ -135,21 +172,23 @@ class TransactionRepository(private val database: AppDatabase) {
         transactionDate: Long,
         hasExplicitDate: Boolean
     ) {
-        val settingKey = "last_explicit_balance_ts_$provider"
+        val normalizedProvider = provider.uppercase(Locale.ENGLISH).trim()
+        val settingKey = "last_explicit_balance_ts_$normalizedProvider"
         val lastExplicitTs = appSettingDao.getSetting(settingKey)?.settingValue?.toLongOrNull()
 
         if (hasExplicitDate && lastExplicitTs != null && transactionDate < lastExplicitTs) {
-            // Historical SMS arrived out of order; preserve newer reported balance and skip stale discrepancy alert
+            // Historical SMS arrived out of order; preserve newer reported balance and re-audit ledger against it
+            reAuditAccountIfNeeded(normalizedProvider, reference, transactionDate)
             return
         }
 
-        accountDao.updateLastReportedBalanceMinor(provider, reportedBalanceMinor, transactionDate)
+        accountDao.updateLastReportedBalanceMinor(normalizedProvider, reportedBalanceMinor, transactionDate)
         if (hasExplicitDate) {
             appSettingDao.setSetting(AppSetting(settingKey, transactionDate.toString()))
         }
         ReconciliationEngine.auditBalanceAgainstSms(
             database,
-            provider,
+            normalizedProvider,
             reportedBalanceMinor,
             reference,
             transactionDate
@@ -157,89 +196,177 @@ class TransactionRepository(private val database: AppDatabase) {
     }
 
     suspend fun insertTransaction(transaction: Transaction): Long = withContext(Dispatchers.IO) {
-        val id = transactionDao.insertTransaction(transaction)
-        val saved = transaction.copy(id = id)
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val normalizedProvider = transaction.provider.uppercase(Locale.ENGLISH).trim()
+                val account = accountDao.getAccountByProvider(normalizedProvider)
+                val normalizedTxn = transaction.copy(
+                    provider = normalizedProvider,
+                    accountId = if (transaction.accountId == 0L) (account?.id ?: 0L) else transaction.accountId
+                )
+                val id = transactionDao.insertTransaction(normalizedTxn)
+                val saved = normalizedTxn.copy(id = id)
 
-        // Post balanced double-entry journal
-        AccountingEngine.postTransaction(database, saved)
+                // Post balanced double-entry journal
+                AccountingEngine.postTransaction(database, saved)
 
-        if (transaction.balanceAfterMinor != null && transaction.status == "SUCCESSFUL") {
-            accountDao.updateLastReportedBalanceMinor(transaction.provider, transaction.balanceAfterMinor, transaction.transactionDate)
-            ReconciliationEngine.auditBalanceAgainstSms(database, transaction.provider, transaction.balanceAfterMinor, transaction.transactionReference, transaction.transactionDate)
+                if (saved.balanceAfterMinor != null && (saved.status == "SUCCESSFUL" || saved.status == "REVERSED")) {
+                    updateReportedBalanceAndAuditIfCurrent(
+                        saved.provider,
+                        saved.balanceAfterMinor,
+                        saved.transactionReference,
+                        saved.transactionDate,
+                        hasExplicitDate = saved.transactionDate != saved.detectedAt
+                    )
+                } else {
+                    reAuditAccountIfNeeded(saved.provider, saved.transactionReference, saved.transactionDate)
+                }
+                id
+            }
         }
-        id
     }
 
     suspend fun updateTransaction(transaction: Transaction) = withContext(Dispatchers.IO) {
-        transactionDao.updateTransaction(transaction)
-        // Refresh journal entries if modified
-        journalDao.deleteJournalForTransaction(transaction.id)
-        AccountingEngine.postTransaction(database, transaction)
-        val account = accountDao.getAccountByProvider(transaction.provider)
-        if (account?.lastReportedBalanceMinor != null) {
-            ReconciliationEngine.auditBalanceAgainstSms(
-                database,
-                transaction.provider,
-                account.lastReportedBalanceMinor,
-                transaction.transactionReference,
-                System.currentTimeMillis()
-            )
-        }
-    }
-
-    suspend fun deleteTransaction(id: Long) = withContext(Dispatchers.IO) {
-        val existing = transactionDao.getTransactionById(id)
-        journalDao.deleteJournalForTransaction(id)
-        transactionDao.deleteTransactionById(id)
-        auditEventDao.insertAuditEvent(
-            AuditEvent(
-                eventType = "TRANSACTION_DELETED",
-                recordTable = "transactions",
-                recordId = id,
-                details = "Deleted transaction ID $id and corresponding journal lines"
-            )
-        )
-        if (existing != null) {
-            val account = accountDao.getAccountByProvider(existing.provider)
-            if (account?.lastReportedBalanceMinor != null) {
-                ReconciliationEngine.auditBalanceAgainstSms(
-                    database,
-                    existing.provider,
-                    account.lastReportedBalanceMinor,
-                    existing.transactionReference,
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val normalizedTxn = transaction.copy(
+                    provider = transaction.provider.uppercase(Locale.ENGLISH).trim()
+                )
+                transactionDao.updateTransaction(normalizedTxn)
+                journalDao.deleteJournalForTransaction(normalizedTxn.id)
+                AccountingEngine.postTransaction(database, normalizedTxn)
+                reAuditAccountIfNeeded(
+                    normalizedTxn.provider,
+                    normalizedTxn.transactionReference,
                     System.currentTimeMillis()
                 )
             }
         }
     }
 
+    suspend fun deleteTransaction(id: Long) = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val existing = transactionDao.getTransactionById(id)
+                journalDao.deleteJournalForTransaction(id)
+                transactionDao.deleteTransactionById(id)
+                auditEventDao.insertAuditEvent(
+                    AuditEvent(
+                        eventType = "TRANSACTION_DELETED",
+                        recordTable = "transactions",
+                        recordId = id,
+                        details = "Deleted transaction ID $id and corresponding journal lines"
+                    )
+                )
+                if (existing != null) {
+                    reAuditAccountIfNeeded(
+                        existing.provider,
+                        existing.transactionReference,
+                        System.currentTimeMillis()
+                    )
+                }
+            }
+        }
+    }
+
     suspend fun resolveDiscrepancy(discrepancyId: Long, notes: String) = withContext(Dispatchers.IO) {
-        discrepancyDao.resolveDiscrepancy(discrepancyId, notes)
+        ledgerMutex.withLock {
+            discrepancyDao.resolveDiscrepancy(discrepancyId, notes)
+        }
     }
 
     suspend fun toggleInternalTransfer(transactionId: Long) = withContext(Dispatchers.IO) {
-        val txn = transactionDao.getTransactionById(transactionId) ?: return@withContext
-        val updated = txn.copy(
-            isInternalTransfer = !txn.isInternalTransfer,
-            categoryName = if (!txn.isInternalTransfer) "Internal Account Transfer" else "Person-to-Person Transfer"
-        )
-        transactionDao.updateTransaction(updated)
-        // Re-post journal entry with updated internal transfer semantics
-        journalDao.deleteJournalForTransaction(transactionId)
-        AccountingEngine.postTransaction(database, updated)
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val txn = transactionDao.getTransactionById(transactionId) ?: return@withTransaction
+                val updated = txn.copy(
+                    isInternalTransfer = !txn.isInternalTransfer,
+                    categoryName = if (!txn.isInternalTransfer) "Internal Account Transfer" else "Person-to-Person Transfer"
+                )
+                transactionDao.updateTransaction(updated)
+                journalDao.deleteJournalForTransaction(transactionId)
+                AccountingEngine.postTransaction(database, updated)
+                reAuditAccountIfNeeded(updated.provider, updated.transactionReference, System.currentTimeMillis())
+            }
+        }
     }
 
     suspend fun resolveReview(transactionId: Long, approved: Boolean, correctedCategory: String? = null) = withContext(Dispatchers.IO) {
-        val txn = transactionDao.getTransactionById(transactionId) ?: return@withContext
-        if (approved) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val txn = transactionDao.getTransactionById(transactionId) ?: return@withTransaction
+                if (approved) {
+                    val updated = txn.copy(
+                        needsReview = false,
+                        reviewReason = null,
+                        status = "SUCCESSFUL",
+                        categoryName = correctedCategory ?: txn.categoryName
+                    )
+                    transactionDao.updateTransaction(updated)
+                    journalDao.deleteJournalForTransaction(transactionId)
+                    AccountingEngine.postTransaction(database, updated)
+                    if (updated.balanceAfterMinor != null) {
+                        updateReportedBalanceAndAuditIfCurrent(
+                            updated.provider,
+                            updated.balanceAfterMinor,
+                            updated.transactionReference,
+                            updated.transactionDate,
+                            hasExplicitDate = updated.transactionDate != updated.detectedAt
+                        )
+                    } else {
+                        reAuditAccountIfNeeded(updated.provider, updated.transactionReference, System.currentTimeMillis())
+                    }
+                } else {
+                    val updated = txn.copy(
+                        needsReview = false,
+                        reviewReason = "Rejected by user",
+                        status = "REJECTED"
+                    )
+                    transactionDao.updateTransaction(updated)
+                    journalDao.deleteJournalForTransaction(transactionId)
+                    reAuditAccountIfNeeded(updated.provider, updated.transactionReference, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    /**
+     * Automatically approves and posts pending REVIEW_NEEDED transactions that already have a valid
+     * official transaction reference and positive amount, minimizing manual confirmation steps.
+     */
+    suspend fun autoApproveConfidentReviews(): Int = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                approvePendingReviewsLocked(includeMissingReference = false)
+            }
+        }
+    }
+
+    /**
+     * Approves all pending REVIEW_NEEDED transactions in a single batch action.
+     */
+    suspend fun approveAllPendingReviews(): Int = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                approvePendingReviewsLocked(includeMissingReference = true)
+            }
+        }
+    }
+
+    private suspend fun approvePendingReviewsLocked(includeMissingReference: Boolean): Int {
+        val pending = transactionDao.getTransactionsNeedingReview()
+        var approvedCount = 0
+        val affectedProviders = mutableSetOf<String>()
+        for (txn in pending) {
+            val isConfident = !txn.transactionReference.isNullOrBlank() && txn.amountMinor > 0L
+            if (!includeMissingReference && !isConfident) continue
             val updated = txn.copy(
                 needsReview = false,
                 reviewReason = null,
-                status = "SUCCESSFUL",
-                categoryName = correctedCategory ?: txn.categoryName
+                status = "SUCCESSFUL"
             )
             transactionDao.updateTransaction(updated)
-            journalDao.deleteJournalForTransaction(transactionId)
+            journalDao.deleteJournalForTransaction(updated.id)
             AccountingEngine.postTransaction(database, updated)
             if (updated.balanceAfterMinor != null) {
                 updateReportedBalanceAndAuditIfCurrent(
@@ -249,16 +376,15 @@ class TransactionRepository(private val database: AppDatabase) {
                     updated.transactionDate,
                     hasExplicitDate = updated.transactionDate != updated.detectedAt
                 )
+            } else {
+                affectedProviders.add(updated.provider)
             }
-        } else {
-            val updated = txn.copy(
-                needsReview = false,
-                reviewReason = "Rejected by user",
-                status = "REJECTED"
-            )
-            transactionDao.updateTransaction(updated)
-            journalDao.deleteJournalForTransaction(transactionId)
+            approvedCount++
         }
+        for (prov in affectedProviders) {
+            reAuditAccountIfNeeded(prov, "AUTO_REVIEW_APPROVE", System.currentTimeMillis())
+        }
+        return approvedCount
     }
 
     suspend fun getJournalLinesForTransaction(transactionId: Long): List<JournalLine> = withContext(Dispatchers.IO) {
@@ -267,88 +393,108 @@ class TransactionRepository(private val database: AppDatabase) {
     }
 
     suspend fun postCompensatingReversal(transactionId: Long, reason: String): Transaction? = withContext(Dispatchers.IO) {
-        val original = transactionDao.getTransactionById(transactionId) ?: return@withContext null
-        if (original.status == "REVERSED") return@withContext original
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val original = transactionDao.getTransactionById(transactionId) ?: return@withTransaction null
+                if (original.status == "REVERSED") return@withTransaction original
 
-        val reversedRef = "REV_${original.transactionReference ?: original.id}"
-        val revDirection = if (original.direction == "DEBIT") "CREDIT" else "DEBIT"
+                val reversedRef = "REV_${original.transactionReference ?: original.id}"
+                val revDirection = if (original.direction == "DEBIT") "CREDIT" else "DEBIT"
 
-        // Mark original as REVERSED
-        val updatedOriginal = original.copy(
-            status = "REVERSED",
-            reviewReason = "Compensating adjustment posted: $reason"
-        )
-        transactionDao.updateTransaction(updatedOriginal)
+                // Mark original as REVERSED
+                val updatedOriginal = original.copy(
+                    status = "REVERSED",
+                    reviewReason = "Compensating adjustment posted: $reason"
+                )
+                transactionDao.updateTransaction(updatedOriginal)
 
-        // Create the compensating transaction
-        val revTxn = Transaction(
-            accountId = original.accountId,
-            provider = original.provider,
-            transactionReference = reversedRef,
-            originalTransactionReference = original.transactionReference ?: original.id.toString(),
-            transactionType = "REVERSAL",
-            direction = revDirection,
-            status = "SUCCESSFUL",
-            categoryName = "Transaction Reversal",
-            amountMinor = original.amountMinor,
-            currency = original.currency,
-            feeMinor = 0L,
-            sender = if (original.direction == "DEBIT") (original.recipient ?: "Reversal Counterparty") else original.sender,
-            recipient = if (original.direction == "DEBIT") original.sender else (original.recipient ?: "Reversal Counterparty"),
-            merchantOrAgent = original.merchantOrAgent,
-            description = "Compensating Reversal for #${original.id}: $reason",
-            transactionDate = System.currentTimeMillis(),
-            detectedAt = System.currentTimeMillis(),
-            balanceAfterMinor = null,
-            rawSms = "MANUAL_COMPENSATING_ADJUSTMENT for #${original.id}: $reason",
-            classificationConfidence = 1.0f,
-            isInternalTransfer = false,
-            transferGroupId = null,
-            needsReview = false,
-            reviewReason = null
-        )
+                // Create the compensating transaction
+                val revTxn = Transaction(
+                    accountId = original.accountId,
+                    provider = original.provider,
+                    transactionReference = reversedRef,
+                    originalTransactionReference = original.transactionReference ?: original.id.toString(),
+                    transactionType = "REVERSAL",
+                    direction = revDirection,
+                    status = "SUCCESSFUL",
+                    categoryName = "Transaction Reversal",
+                    amountMinor = original.amountMinor,
+                    currency = original.currency,
+                    feeMinor = 0L,
+                    sender = if (original.direction == "DEBIT") (original.recipient ?: "Reversal Counterparty") else original.sender,
+                    recipient = if (original.direction == "DEBIT") original.sender else (original.recipient ?: "Reversal Counterparty"),
+                    merchantOrAgent = original.merchantOrAgent,
+                    description = "Compensating Reversal for #${original.id}: $reason",
+                    transactionDate = System.currentTimeMillis(),
+                    detectedAt = System.currentTimeMillis(),
+                    balanceAfterMinor = null,
+                    rawSms = "MANUAL_COMPENSATING_ADJUSTMENT for #${original.id}: $reason",
+                    classificationConfidence = 1.0f,
+                    isInternalTransfer = false,
+                    transferGroupId = null,
+                    needsReview = false,
+                    reviewReason = null
+                )
 
-        val revId = transactionDao.insertTransaction(revTxn)
-        val finalRevTxn = revTxn.copy(id = revId)
+                val revId = transactionDao.insertTransaction(revTxn)
+                val finalRevTxn = revTxn.copy(id = revId)
 
-        // Link with REVERSAL_REFUND relationship
-        transactionRelationshipDao.insertRelationship(
-            TransactionRelationship(
-                relationshipType = "REVERSAL_REFUND",
-                sourceTransactionId = revId,
-                targetTransactionId = original.id,
-                matchingEvidence = "Manual Compensating Reversal: $reason",
-                confidence = 1.0f,
-                status = "CONFIRMED_USER"
-            )
-        )
+                // Link with REVERSAL_REFUND relationship
+                transactionRelationshipDao.insertRelationship(
+                    TransactionRelationship(
+                        relationshipType = "REVERSAL_REFUND",
+                        sourceTransactionId = revId,
+                        targetTransactionId = original.id,
+                        matchingEvidence = "Manual Compensating Reversal: $reason",
+                        confidence = 1.0f,
+                        status = "CONFIRMED_USER"
+                    )
+                )
 
-        // Post balanced double-entry journal lines
-        AccountingEngine.postTransaction(database, finalRevTxn)
+                // Post balanced double-entry journal lines
+                AccountingEngine.postTransaction(database, finalRevTxn)
 
-        auditEventDao.insertAuditEvent(
-            AuditEvent(
-                eventType = "TRANSACTION_REVERSED",
-                recordTable = "transactions",
-                recordId = original.id,
-                details = "Compensating reversal #$revId posted for #${original.id}: $reason"
-            )
-        )
+                auditEventDao.insertAuditEvent(
+                    AuditEvent(
+                        eventType = "TRANSACTION_REVERSED",
+                        recordTable = "transactions",
+                        recordId = original.id,
+                        details = "Compensating reversal #$revId posted for #${original.id}: $reason"
+                    )
+                )
 
-        finalRevTxn
+                reAuditAccountIfNeeded(original.provider, reversedRef, System.currentTimeMillis())
+
+                finalRevTxn
+            }
+        }
     }
 
     suspend fun processIncomingSms(
         sender: String?,
         body: String,
-        fallbackTimestamp: Long? = null
+        fallbackTimestamp: Long? = null,
+        handsFreeAutoPost: Boolean = true
     ): IngestionResult = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                processIncomingSmsLocked(sender, body, fallbackTimestamp, handsFreeAutoPost)
+            }
+        }
+    }
+
+    private suspend fun processIncomingSmsLocked(
+        sender: String?,
+        body: String,
+        fallbackTimestamp: Long?,
+        handsFreeAutoPost: Boolean
+    ): IngestionResult {
         val hash = SmsParsingEngine.hashMessage(sender, body)
 
         // 1. Check exact duplicate SMS log (Level 1)
         val existingLog = smsLogDao.getLogByHash(hash)
         if (existingLog != null) {
-            return@withContext IngestionResult.Duplicate("SMS already processed previously (hash: ${hash.take(8)})")
+            return IngestionResult.Duplicate("SMS already processed previously (hash: ${hash.take(8)})")
         }
 
         // Store raw message before processing
@@ -377,7 +523,7 @@ class TransactionRepository(private val database: AppDatabase) {
                     rawBody = body
                 )
             )
-            return@withContext IngestionResult.Failed(
+            return IngestionResult.Failed(
                 if (isNonTxn) "Ignored non-transactional message" else "Unrecognized transaction format from SMS"
             )
         }
@@ -403,7 +549,7 @@ class TransactionRepository(private val database: AppDatabase) {
                     rawBody = body
                 )
             )
-            return@withContext IngestionResult.BalanceUpdated(parsed.provider, parsed.balanceAfterMinor ?: 0L)
+            return IngestionResult.BalanceUpdated(parsed.provider, parsed.balanceAfterMinor ?: 0L)
         }
 
         // 4. Handle Failed Transactions (Audit preserved, zero balance impact, direction NONE)
@@ -436,12 +582,20 @@ class TransactionRepository(private val database: AppDatabase) {
                     rawBody = body
                 )
             )
-            return@withContext IngestionResult.Success(failedTxn.copy(id = id), false)
+            return IngestionResult.Success(failedTxn.copy(id = id), false)
         }
 
-        // 5. Strict Deduplication by Provider + Reference (Level 2)
+        // 5. Strict Deduplication by Provider + Reference + Matching Direction/Kind (Level 2)
         if (!parsed.transactionReference.isNullOrBlank()) {
-            val existing = transactionDao.getTransactionByReference(parsed.provider, parsed.transactionReference)
+            val candidates = transactionDao.getTransactionsByReference(parsed.provider, parsed.transactionReference)
+            val isIncomingReversal = parsed.transactionType == "REVERSAL" || parsed.transactionType == "REFUND"
+            val existing = candidates.firstOrNull { cand ->
+                val isCandReversal = cand.transactionType == "REVERSAL" || cand.transactionType == "REFUND"
+                cand.direction == parsed.direction &&
+                    cand.status != "FAILED" &&
+                    cand.status != "REJECTED" &&
+                    isCandReversal == isIncomingReversal
+            }
             if (existing != null) {
                 // Synthesize companion SMS details (e.g. replace technical NFS Till with actual Person recipient)
                 val mergedRecipient = when {
@@ -458,7 +612,8 @@ class TransactionRepository(private val database: AppDatabase) {
                     else -> existing.description
                 }
                 val mergedBalance = parsed.balanceAfterMinor ?: existing.balanceAfterMinor
-                val mergedFee = if (existing.feeMinor <= 0L && parsed.feeMinor > 0L) parsed.feeMinor else existing.feeMinor
+                val mergedFee = maxOf(existing.feeMinor, parsed.feeMinor)
+                val mergedIsInternal = existing.isInternalTransfer || parsed.isPotentialInternalTransfer
 
                 val merged = existing.copy(
                     recipient = mergedRecipient,
@@ -466,9 +621,15 @@ class TransactionRepository(private val database: AppDatabase) {
                     merchantOrAgent = mergedMerchantOrAgent,
                     description = mergedDescription,
                     balanceAfterMinor = mergedBalance,
-                    feeMinor = mergedFee
+                    feeMinor = mergedFee,
+                    isInternalTransfer = mergedIsInternal,
+                    categoryName = if (mergedIsInternal && existing.categoryName != "Internal Account Transfer") "Internal Account Transfer" else existing.categoryName
                 )
                 transactionDao.updateTransaction(merged)
+
+                // Refresh journal entry with merged details before auditing balance
+                journalDao.deleteJournalForTransaction(merged.id)
+                AccountingEngine.postTransaction(database, merged)
 
                 if (parsed.balanceAfterMinor != null) {
                     updateReportedBalanceAndAuditIfCurrent(
@@ -478,6 +639,8 @@ class TransactionRepository(private val database: AppDatabase) {
                         parsed.transactionDate,
                         parsed.hasExplicitDate
                     )
+                } else {
+                    reAuditAccountIfNeeded(parsed.provider, parsed.transactionReference, parsed.transactionDate)
                 }
 
                 smsLogDao.insertLog(
@@ -491,11 +654,7 @@ class TransactionRepository(private val database: AppDatabase) {
                     )
                 )
 
-                // Refresh journal entry with merged details
-                journalDao.deleteJournalForTransaction(merged.id)
-                AccountingEngine.postTransaction(database, merged)
-
-                return@withContext IngestionResult.Merged(merged, "Merged with existing TID ${parsed.transactionReference}")
+                return IngestionResult.Merged(merged, "Merged with existing TID ${parsed.transactionReference}")
             }
         } else {
             // Level 3: Semantic deduplication check when transaction reference is missing
@@ -506,7 +665,7 @@ class TransactionRepository(private val database: AppDatabase) {
                 parsed.transactionDate - window,
                 parsed.transactionDate + window
             )
-            if (dup != null && dup.amountMinor == parsed.amountMinor) {
+            if (dup != null && dup.amountMinor == parsed.amountMinor && dup.direction == parsed.direction) {
                 smsLogDao.insertLog(
                     SmsLog(
                         messageHash = hash,
@@ -540,7 +699,7 @@ class TransactionRepository(private val database: AppDatabase) {
                     reviewReason = "Probable duplicate: exact amount within 5 min window"
                 )
                 val id = transactionDao.insertTransaction(reviewTxn)
-                return@withContext IngestionResult.ReviewNeeded(reviewTxn.copy(id = id))
+                return IngestionResult.ReviewNeeded(reviewTxn.copy(id = id))
             }
         }
 
@@ -579,13 +738,19 @@ class TransactionRepository(private val database: AppDatabase) {
         val account = accountDao.getAccountByProvider(parsed.provider)
         val accountId = account?.id ?: 0L
 
+        val effectiveRequiresReview = if (handsFreeAutoPost && !parsed.transactionReference.isNullOrBlank()) {
+            false
+        } else {
+            parsed.requiresReview
+        }
+
         val transaction = Transaction(
             accountId = accountId,
             provider = parsed.provider,
             transactionReference = parsed.transactionReference,
             transactionType = parsed.transactionType,
             direction = parsed.direction,
-            status = if (parsed.requiresReview) "REVIEW_NEEDED" else "SUCCESSFUL",
+            status = if (effectiveRequiresReview) "REVIEW_NEEDED" else "SUCCESSFUL",
             categoryName = parsed.categoryName,
             amountMinor = parsed.amountMinor,
             currency = parsed.currency,
@@ -602,8 +767,8 @@ class TransactionRepository(private val database: AppDatabase) {
             classificationConfidence = parsed.confidence,
             isInternalTransfer = false,
             transferGroupId = null,
-            needsReview = parsed.requiresReview,
-            reviewReason = parsed.reviewReason
+            needsReview = effectiveRequiresReview,
+            reviewReason = if (effectiveRequiresReview) parsed.reviewReason else null
         )
 
         val insertedId = transactionDao.insertTransaction(transaction)
@@ -627,6 +792,10 @@ class TransactionRepository(private val database: AppDatabase) {
                 categoryName = "Internal Account Transfer"
             )
             transactionDao.updateTransaction(updatedOpposite)
+
+            // Re-post opposite transaction's journal entry with updated transfer clearing semantics
+            journalDao.deleteJournalForTransaction(candidateOpposite.id)
+            AccountingEngine.postTransaction(database, updatedOpposite)
 
             internalTransferDao.insertTransfer(
                 InternalTransfer(
@@ -653,9 +822,10 @@ class TransactionRepository(private val database: AppDatabase) {
         val finalTxn = transaction.copy(
             id = insertedId,
             isInternalTransfer = isInternal,
-            transferGroupId = transferGroupId
+            transferGroupId = transferGroupId,
+            categoryName = if (isInternal) "Internal Account Transfer" else transaction.categoryName
         )
-        if (!parsed.requiresReview) {
+        if (!effectiveRequiresReview) {
             AccountingEngine.postTransaction(database, finalTxn)
 
             // Record relationships for Reversals
@@ -681,6 +851,8 @@ class TransactionRepository(private val database: AppDatabase) {
                     parsed.transactionDate,
                     parsed.hasExplicitDate
                 )
+            } else {
+                reAuditAccountIfNeeded(parsed.provider, parsed.transactionReference, parsed.transactionDate)
             }
         }
 
@@ -690,22 +862,22 @@ class TransactionRepository(private val database: AppDatabase) {
                 messageHash = hash,
                 provider = parsed.provider,
                 sender = sender ?: "",
-                processingStatus = if (parsed.requiresReview) "REQUIRES_REVIEW" else "POSTED",
-                errorMessage = parsed.reviewReason,
+                processingStatus = if (effectiveRequiresReview) "REQUIRES_REVIEW" else "POSTED",
+                errorMessage = if (effectiveRequiresReview) parsed.reviewReason else null,
                 rawBody = body
             )
         )
 
         auditEventDao.insertAuditEvent(
             AuditEvent(
-                eventType = if (parsed.requiresReview) "TRANSACTION_REVIEW_QUEUED" else "TRANSACTION_POSTED",
+                eventType = if (effectiveRequiresReview) "TRANSACTION_REVIEW_QUEUED" else "TRANSACTION_POSTED",
                 recordTable = "transactions",
                 recordId = insertedId,
-                details = "${if (parsed.requiresReview) "Queued for review" else "Posted"} ${finalTxn.transactionType} for ${Money.format(finalTxn.amountMinor)} (Ref: ${finalTxn.transactionReference ?: "N/A"})"
+                details = "${if (effectiveRequiresReview) "Queued for review" else "Posted"} ${finalTxn.transactionType} for ${Money.format(finalTxn.amountMinor)} (Ref: ${finalTxn.transactionReference ?: "N/A"})"
             )
         )
 
-        if (parsed.requiresReview) {
+        return if (effectiveRequiresReview) {
             IngestionResult.ReviewNeeded(finalTxn)
         } else {
             IngestionResult.Success(finalTxn, isInternal)
@@ -713,15 +885,19 @@ class TransactionRepository(private val database: AppDatabase) {
     }
 
     suspend fun clearAllData() = withContext(Dispatchers.IO) {
-        journalDao.deleteAllJournalLines()
-        journalDao.deleteAllJournalEntries()
-        discrepancyDao.deleteAllDiscrepancies()
-        transactionDao.deleteAllTransactions()
-        smsLogDao.deleteAllLogs()
-        appSettingDao.clearBalanceTimestamps()
-        accountDao.resetAccountBalances("AIRTEL")
-        accountDao.resetAccountBalances("MTN")
-        accountDao.resetAccountBalances("CASH")
+        ledgerMutex.withLock {
+            database.withTransaction {
+                journalDao.deleteAllJournalLines()
+                journalDao.deleteAllJournalEntries()
+                discrepancyDao.deleteAllDiscrepancies()
+                transactionDao.deleteAllTransactions()
+                smsLogDao.deleteAllLogs()
+                appSettingDao.clearBalanceTimestamps()
+                accountDao.resetAccountBalances("AIRTEL")
+                accountDao.resetAccountBalances("MTN")
+                accountDao.resetAccountBalances("CASH")
+            }
+        }
     }
 
     suspend fun exportToCsv(): String = withContext(Dispatchers.IO) {
@@ -781,66 +957,102 @@ class TransactionRepository(private val database: AppDatabase) {
         root.toString(2)
     }
 
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        val value = optString(key, "").trim()
+        return if (value.isEmpty() || value.equals("null", ignoreCase = true)) null else value
+    }
+
     suspend fun importFromJson(jsonString: String): Boolean = withContext(Dispatchers.IO) {
         try {
-            val root = JSONObject(jsonString)
-            if (root.has("accounts")) {
-                val accs = root.getJSONArray("accounts")
-                for (i in 0 until accs.length()) {
-                    val obj = accs.getJSONObject(i)
-                    val provider = obj.optString("provider")
-                    val openBalMinor = if (obj.has("openingBalanceMinor")) {
-                        obj.optLong("openingBalanceMinor", 0L)
-                    } else {
-                        Money.fromZmw(obj.optDouble("openingBalance", 0.0))
+            ledgerMutex.withLock {
+                database.withTransaction {
+                    val root = JSONObject(jsonString)
+                    if (root.has("accounts")) {
+                        val accs = root.getJSONArray("accounts")
+                        for (i in 0 until accs.length()) {
+                            val obj = accs.getJSONObject(i)
+                            val provider = (obj.optNullableString("provider") ?: "").uppercase(Locale.ENGLISH)
+                            if (provider.isBlank()) continue
+                            val openBalMinor = if (obj.has("openingBalanceMinor") && !obj.isNull("openingBalanceMinor")) {
+                                obj.optLong("openingBalanceMinor", 0L)
+                            } else {
+                                Money.fromZmw(obj.optDouble("openingBalance", 0.0))
+                            }
+                            accountDao.updateOpeningBalanceMinor(provider, openBalMinor)
+
+                            val reportedMinor = when {
+                                obj.has("lastReportedBalanceMinor") && !obj.isNull("lastReportedBalanceMinor") -> obj.getLong("lastReportedBalanceMinor")
+                                obj.has("lastReportedBalance") && !obj.isNull("lastReportedBalance") -> Money.fromZmw(obj.getDouble("lastReportedBalance"))
+                                else -> null
+                            }
+                            if (reportedMinor != null) {
+                                accountDao.updateLastReportedBalanceMinor(provider, reportedMinor, System.currentTimeMillis())
+                            }
+                        }
                     }
-                    if (provider.isNotBlank()) {
-                        accountDao.updateOpeningBalanceMinor(provider, openBalMinor)
+                    if (root.has("transactions")) {
+                        val txns = root.getJSONArray("transactions")
+                        for (i in 0 until txns.length()) {
+                            val obj = txns.getJSONObject(i)
+                            val provider = (obj.optNullableString("provider") ?: "UNKNOWN").uppercase(Locale.ENGLISH)
+                            val reference = SmsMessageClassifier.cleanReference(obj.optNullableString("reference"))
+                            val direction = obj.optNullableString("direction") ?: "DEBIT"
+                            val type = obj.optNullableString("type") ?: "OUTGOING_TRANSFER"
+                            val date = obj.optLong("date", System.currentTimeMillis())
+                            val amountMinor = if (obj.has("amountMinor") && !obj.isNull("amountMinor")) {
+                                obj.optLong("amountMinor", 0L)
+                            } else {
+                                Money.fromZmw(obj.optDouble("amount", 0.0))
+                            }
+                            val feeMinor = if (obj.has("feeMinor") && !obj.isNull("feeMinor")) {
+                                obj.optLong("feeMinor", 0L)
+                            } else {
+                                Money.fromZmw(obj.optDouble("fee", 0.0))
+                            }
+                            val balAfterMinor = when {
+                                obj.has("balanceAfterMinor") && !obj.isNull("balanceAfterMinor") -> obj.getLong("balanceAfterMinor")
+                                obj.has("balanceAfter") && !obj.isNull("balanceAfter") -> Money.fromZmw(obj.getDouble("balanceAfter"))
+                                else -> null
+                            }
+
+                            // Deduplicate existing records
+                            if (!reference.isNullOrBlank()) {
+                                val dupByRef = transactionDao.getTransactionsByReference(provider, reference)
+                                    .any { it.direction == direction && it.amountMinor == amountMinor }
+                                if (dupByRef) continue
+                            } else {
+                                val nearDup = transactionDao.findPotentialDuplicate(provider, amountMinor, date - 1000L, date + 1000L)
+                                if (nearDup != null && nearDup.direction == direction && nearDup.transactionType == type) continue
+                            }
+
+                            val account = accountDao.getAccountByProvider(provider)
+                            val t = Transaction(
+                                accountId = account?.id ?: 0L,
+                                provider = provider,
+                                transactionReference = reference,
+                                transactionType = type,
+                                direction = direction,
+                                status = obj.optNullableString("status") ?: "SUCCESSFUL",
+                                categoryName = obj.optNullableString("category") ?: "General",
+                                amountMinor = amountMinor,
+                                feeMinor = feeMinor,
+                                sender = obj.optNullableString("sender"),
+                                recipient = obj.optNullableString("recipient"),
+                                merchantOrAgent = obj.optNullableString("merchantOrAgent"),
+                                description = obj.optNullableString("description"),
+                                transactionDate = date,
+                                balanceAfterMinor = balAfterMinor,
+                                rawSms = obj.optNullableString("rawSms"),
+                                isInternalTransfer = obj.optBoolean("isInternalTransfer", false)
+                            )
+                            transactionDao.insertTransaction(t)
+                        }
                     }
+                    ReconciliationEngine.repairAndSyncLedger(database)
+                    true
                 }
             }
-            if (root.has("transactions")) {
-                val txns = root.getJSONArray("transactions")
-                for (i in 0 until txns.length()) {
-                    val obj = txns.getJSONObject(i)
-                    val amountMinor = if (obj.has("amountMinor")) {
-                        obj.optLong("amountMinor", 0L)
-                    } else {
-                        Money.fromZmw(obj.optDouble("amount", 0.0))
-                    }
-                    val feeMinor = if (obj.has("feeMinor")) {
-                        obj.optLong("feeMinor", 0L)
-                    } else {
-                        Money.fromZmw(obj.optDouble("fee", 0.0))
-                    }
-                    val balAfterMinor = when {
-                        obj.has("balanceAfterMinor") && !obj.isNull("balanceAfterMinor") -> obj.getLong("balanceAfterMinor")
-                        obj.has("balanceAfter") && !obj.isNull("balanceAfter") -> Money.fromZmw(obj.getDouble("balanceAfter"))
-                        else -> null
-                    }
-                    val t = Transaction(
-                        provider = obj.optString("provider", "UNKNOWN"),
-                        transactionReference = obj.optString("reference", null),
-                        transactionType = obj.optString("type", "OUTGOING_TRANSFER"),
-                        direction = obj.optString("direction", "DEBIT"),
-                        status = obj.optString("status", "SUCCESSFUL"),
-                        categoryName = obj.optString("category", "General"),
-                        amountMinor = amountMinor,
-                        feeMinor = feeMinor,
-                        sender = obj.optString("sender", null),
-                        recipient = obj.optString("recipient", null),
-                        merchantOrAgent = obj.optString("merchantOrAgent", null),
-                        description = obj.optString("description", null),
-                        transactionDate = obj.optLong("date", System.currentTimeMillis()),
-                        balanceAfterMinor = balAfterMinor,
-                        rawSms = obj.optString("rawSms", null),
-                        isInternalTransfer = obj.optBoolean("isInternalTransfer", false)
-                    )
-                    val id = transactionDao.insertTransaction(t)
-                    AccountingEngine.postTransaction(database, t.copy(id = id))
-                }
-            }
-            true
         } catch (_: Exception) {
             false
         }

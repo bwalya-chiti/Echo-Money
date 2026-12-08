@@ -175,18 +175,18 @@ fun SpendingPatternsDashboardView(
         }
 
         val meta = mapOf(
-            "Airtime & Data" to Triple(Color(0xFF00E5FF), Brush.linearGradient(listOf(Color(0xFF00E5FF), Color(0xFF0091EA))), Icons.Default.PhoneAndroid),
-            "Bills & Utilities" to Triple(Color(0xFFFFB300), Brush.linearGradient(listOf(Color(0xFFFFB300), Color(0xFFFF6D00))), Icons.Default.Bolt),
-            "Transfers & P2P" to Triple(Color(0xFF9E86FF), Brush.linearGradient(listOf(Color(0xFF9E86FF), Color(0xFF651FFF))), Icons.AutoMirrored.Filled.Send),
-            "Merchant & Retail" to Triple(Color(0xFFFF4081), Brush.linearGradient(listOf(Color(0xFFFF4081), Color(0xFFE91E63))), Icons.Default.ShoppingBag),
-            "Loan Repayments" to Triple(Color(0xFF26C6DA), Brush.linearGradient(listOf(Color(0xFF26C6DA), Color(0xFF00838F))), Icons.Default.AccountBalance),
+            "Airtime & Data" to Triple(Color(0xFF24D6CE), Brush.linearGradient(listOf(Color(0xFF24D6CE), Color(0xFF087F80))), Icons.Default.PhoneAndroid),
+            "Bills & Utilities" to Triple(Color(0xFFF59E0B), Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFD97706))), Icons.Default.Bolt),
+            "Transfers & P2P" to Triple(Color(0xFF38BDF8), Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7))), Icons.AutoMirrored.Filled.Send),
+            "Merchant & Retail" to Triple(Color(0xFFEF4444), Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFDC2626))), Icons.Default.ShoppingBag),
+            "Loan Repayments" to Triple(Color(0xFF087F80), Brush.linearGradient(listOf(Color(0xFF14B8A6), Color(0xFF087F80))), Icons.Default.AccountBalance),
             "Cash Withdrawals" to Triple(Color(0xFF10B981), Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF059669))), Icons.Default.LocalAtm),
-            "General & Other" to Triple(Color(0xFFBA68C8), Brush.linearGradient(listOf(Color(0xFFBA68C8), Color(0xFF7B1FA2))), Icons.Default.Category)
+            "General & Other" to Triple(Color(0xFF8CA6B5), Brush.linearGradient(listOf(Color(0xFF8CA6B5), Color(0xFF557183))), Icons.Default.Category)
         )
 
         grouped.map { (catName, txns) ->
             val amount = txns.sumOf { it.amount }
-            val (color, grad, icon) = meta[catName] ?: Triple(Color(0xFF9E9DFF), Brush.linearGradient(listOf(Color(0xFF9E9DFF), ElectricIndigo)), Icons.Default.Category)
+            val (color, grad, icon) = meta[catName] ?: Triple(Color(0xFF24D6CE), Brush.linearGradient(listOf(Color(0xFF24D6CE), ElectricIndigo)), Icons.Default.Category)
             val pct = if (total30DaySpending > 0) (amount / total30DaySpending).toFloat() else 0f
             CategorySpendingItem(
                 id = catName,
@@ -280,7 +280,7 @@ fun SpendingPatternsDashboardView(
             listOf(GlassBorderTop, ElectricIndigo.copy(alpha = 0.40f), GlassBorderDefault)
         ),
         backgroundBrush = Brush.verticalGradient(
-            listOf(Color(0xE612121A), Color(0xCC09090E))
+            listOf(Color(0xD9183B52), Color(0xCC0B2940))
         )
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -296,13 +296,13 @@ fun SpendingPatternsDashboardView(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Brush.linearGradient(listOf(ElectricIndigoLight, Color(0xFF6366F1)))),
+                            .background(Brush.linearGradient(listOf(ElectricIndigoLight, ElectricIndigo))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.BarChart,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = Color(0xFF030A12),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -333,12 +333,12 @@ fun SpendingPatternsDashboardView(
                     }
                 }
 
-                // D3 / Recharts Mode Indicator Pill
+                // Mode Indicator Pill
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0x2E6366F1))
-                        .border(1.dp, ElectricIndigo.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                        .background(Color(0x2E087F80))
+                        .border(1.dp, ElectricIndigoLight.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                         .padding(horizontal = 9.dp, vertical = 4.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -346,7 +346,7 @@ fun SpendingPatternsDashboardView(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF00E5FF))
+                                .background(ElectricIndigoLight)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
@@ -366,7 +366,7 @@ fun SpendingPatternsDashboardView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0x40161622))
+                    .background(Color(0x800B2940))
                     .border(1.dp, GlassBorderDefault, RoundedCornerShape(14.dp))
                     .padding(vertical = 10.dp, horizontal = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -395,7 +395,7 @@ fun SpendingPatternsDashboardView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x4D12121C))
+                    .background(Color(0x99030A12))
                     .border(1.dp, GlassBorderDefault, RoundedCornerShape(12.dp))
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -415,13 +415,13 @@ fun SpendingPatternsDashboardView(
                             Icon(
                                 imageVector = mode.icon,
                                 contentDescription = mode.label,
-                                tint = if (isSelected) Color.White else MutedSilver,
+                                tint = if (isSelected) SoftWhite else MutedSilver,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = mode.label,
-                                color = if (isSelected) Color.White else MutedSilver,
+                                color = if (isSelected) SoftWhite else MutedSilver,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -432,7 +432,7 @@ fun SpendingPatternsDashboardView(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Category Filter Pills (Allows filtering by Category like Recharts legend toggles)
+            // Category Filter Pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -443,10 +443,10 @@ fun SpendingPatternsDashboardView(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isAllSelected) ElectricIndigo.copy(alpha = 0.25f) else Color(0x331E1E2C))
+                        .background(if (isAllSelected) ElectricIndigo.copy(alpha = 0.35f) else Color(0x800B2940))
                         .border(
                             1.dp,
-                            if (isAllSelected) ElectricIndigo else GlassBorderDefault,
+                            if (isAllSelected) ElectricIndigoLight else GlassBorderDefault,
                             RoundedCornerShape(16.dp)
                         )
                         .clickable { selectedCategoryFilter = null }
@@ -465,7 +465,7 @@ fun SpendingPatternsDashboardView(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (isSelected) cat.color.copy(alpha = 0.22f) else Color(0x331E1E2C))
+                            .background(if (isSelected) cat.color.copy(alpha = 0.22f) else Color(0x800B2940))
                             .border(
                                 1.dp,
                                 if (isSelected) cat.color else Color.Transparent,
@@ -504,7 +504,7 @@ fun SpendingPatternsDashboardView(
                         .fillMaxWidth()
                         .height(180.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0x22181824)),
+                        .background(Color(0x660B2940)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -611,7 +611,7 @@ fun SpendingPatternsDashboardView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x3312121A))
+                                .background(Color(0x660B2940))
                                 .clickable { onSelectTransaction(txn) }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -748,9 +748,9 @@ private fun ActiveDonutChartView(
                     startAngle += cat.percentage * 360f
                 }
 
-                // Inner dark glass core circle
+                // Inner deep black core circle
                 drawCircle(
-                    color = Color(0xCC0E0E14),
+                    color = Color(0xD9030A12),
                     radius = baseRadius - (baseStrokeWidth / 2f) - 6.dp.toPx(),
                     center = center
                 )
@@ -877,7 +877,7 @@ private fun Active30DayTrendChartView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xE61E1E2C))
+                    .background(Color(0xEB0B2940))
                     .border(1.dp, ElectricIndigoLight.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
@@ -891,7 +891,7 @@ private fun Active30DayTrendChartView(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF00E5FF))
+                                .background(ElectricIndigoLight)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -904,7 +904,7 @@ private fun Active30DayTrendChartView(
 
                     Text(
                         text = "Spent: ZMW ${"%,.2f".format(hVal)}",
-                        color = Color(0xFF00E5FF),
+                        color = ElectricIndigoLight,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -994,14 +994,14 @@ private fun Active30DayTrendChartView(
                     close()
                 }
 
-                // Draw Gradient Area (Recharts Area Fill)
+                // Draw Gradient Area (Turquoise -> Emerald Teal -> Transparent)
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color(0x5500E5FF),
-                            Color(0x337775FF),
-                            Color(0x0012121A)
+                            Color(0x5524D6CE),
+                            Color(0x33087F80),
+                            Color(0x00061629)
                         ),
                         startY = 0f,
                         endY = bottomY
@@ -1012,7 +1012,7 @@ private fun Active30DayTrendChartView(
                 drawPath(
                     path = strokePath,
                     brush = Brush.horizontalGradient(
-                        listOf(Color(0xFF00E5FF), ElectricIndigoLight, Color(0xFFFF4081))
+                        listOf(Color(0xFF24D6CE), Color(0xFF087F80), Color(0xFF38BDF8))
                     ),
                     style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
                 )
@@ -1024,7 +1024,7 @@ private fun Active30DayTrendChartView(
 
                     // Vertical guide line
                     drawLine(
-                        color = Color(0x8000E5FF),
+                        color = Color(0x8024D6CE),
                         start = Offset(activeOffset.x, 0f),
                         end = Offset(activeOffset.x, bottomY),
                         strokeWidth = 1.5.dp.toPx()
@@ -1032,19 +1032,19 @@ private fun Active30DayTrendChartView(
 
                     // Outer halo
                     drawCircle(
-                        color = Color(0x4000E5FF),
+                        color = Color(0x4024D6CE),
                         radius = 11.dp.toPx(),
                         center = activeOffset
                     )
 
                     // Inner bright pulsing dot
                     drawCircle(
-                        color = Color.White,
+                        color = Color(0xFFEAF5F7),
                         radius = 4.5.dp.toPx(),
                         center = activeOffset
                     )
                     drawCircle(
-                        color = Color(0xFF00E5FF),
+                        color = Color(0xFF24D6CE),
                         radius = 3.dp.toPx(),
                         center = activeOffset
                     )
@@ -1097,7 +1097,7 @@ private fun ActiveRankedBarChartView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (isSelected) Color(0x336366F1) else Color.Transparent)
+                    .background(if (isSelected) Color(0x33087F80) else Color.Transparent)
                     .clickable { onSelectCategory(cat.id) }
                     .padding(vertical = 4.dp, horizontal = 6.dp)
             ) {
@@ -1136,7 +1136,7 @@ private fun ActiveRankedBarChartView(
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0x331E1E2C))
+                        .background(Color(0x99030A12))
                 ) {
                     Box(
                         modifier = Modifier
@@ -1161,7 +1161,7 @@ private fun CategoryBreakdownCard(
     onClick: () -> Unit
 ) {
     val borderCol = if (isSelected) item.color else GlassBorderDefault
-    val bgCol = if (isSelected) item.color.copy(alpha = 0.12f) else Color(0x3314141E)
+    val bgCol = if (isSelected) item.color.copy(alpha = 0.14f) else Color(0x800B2940)
 
     Box(
         modifier = Modifier

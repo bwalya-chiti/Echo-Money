@@ -246,8 +246,8 @@ fun TransactionsScreen(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 38.dp)
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(Color(0x26F43F5E))
-                                .border(1.dp, Color(0x55F43F5E), RoundedCornerShape(11.dp))
+                                .background(Color(0x26EF4444))
+                                .border(1.dp, Color(0x55EF4444), RoundedCornerShape(11.dp))
                                 .clickable {
                                     onSearchChange("")
                                     onProviderFilter("ALL")
