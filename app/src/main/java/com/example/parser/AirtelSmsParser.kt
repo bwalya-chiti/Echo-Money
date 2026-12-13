@@ -15,7 +15,9 @@ object AirtelSmsParser {
 
         val fallbackTid = SmsMessageClassifier.extractTransactionReference(normalized)
         val fallbackBal = SmsMessageClassifier.extractOptionalBalanceMinor(normalized)
-        val fallbackFee = SmsMessageClassifier.extractOptionalFeeMinor(normalized)
+        val fallbackPrevBal = SmsMessageClassifier.extractPreviousBalanceMinor(normalized)
+        val fallbackCharges = SmsMessageClassifier.extractChargeBreakdown(normalized)
+        val fallbackFee = fallbackCharges.feeMinor
         val dateWithPrecision = SmsMessageClassifier.extractOptionalDateWithPrecision(normalized)
         val (resolvedDate, hasAnyDate) = SmsMessageClassifier.resolveTransactionDate(
             parsedFromSms = dateWithPrecision?.first,
@@ -24,6 +26,40 @@ object AirtelSmsParser {
             fallbackTimestamp = fallbackTimestamp
         )
         val effectiveFallbackDate = resolvedDate
+
+        val rawParsed = parseInternal(
+            smsBody = smsBody,
+            normalized = normalized,
+            fallbackTid = fallbackTid,
+            fallbackBal = fallbackBal,
+            fallbackFee = fallbackFee,
+            effectiveFallbackDate = effectiveFallbackDate,
+            hasAnyDate = hasAnyDate
+        ) ?: return null
+
+        if (rawParsed.transactionType == "FAILED" || rawParsed.transactionType == "BALANCE_UPDATE") {
+            return rawParsed.copy(previousBalanceMinor = rawParsed.previousBalanceMinor ?: fallbackPrevBal)
+        }
+
+        return rawParsed.copy(
+            feeMinor = if (rawParsed.feeMinor > 0L) rawParsed.feeMinor else fallbackCharges.feeMinor,
+            levyMinor = maxOf(rawParsed.levyMinor, fallbackCharges.levyMinor),
+            interestMinor = maxOf(rawParsed.interestMinor, fallbackCharges.interestMinor),
+            penaltyMinor = maxOf(rawParsed.penaltyMinor, fallbackCharges.penaltyMinor),
+            otherChargesMinor = maxOf(rawParsed.otherChargesMinor, fallbackCharges.otherChargesMinor),
+            previousBalanceMinor = rawParsed.previousBalanceMinor ?: fallbackPrevBal
+        )
+    }
+
+    private fun parseInternal(
+        smsBody: String,
+        normalized: String,
+        fallbackTid: String?,
+        fallbackBal: Long?,
+        fallbackFee: Long,
+        effectiveFallbackDate: Long?,
+        hasAnyDate: Boolean
+    ): ParsedTransaction? {
 
         // 1. FAILED TRANSACTION
         val pFailed = Pattern.compile(
@@ -89,7 +125,10 @@ object AirtelSmsParser {
         val mLoanRepay = pLoanRepay.matcher(normalized)
         if (mLoanRepay.find()) {
             val loanType = mLoanRepay.group(1)?.trim()
-            val amountMinor = Money.parseToMinor(mLoanRepay.group(2))
+            val statedAmountMinor = Money.parseToMinor(mLoanRepay.group(2))
+            val principalMatcher = Pattern.compile("Principal\\s*(?:Amount)?\\s*(?:is|of|[:=-])?\\s*(?:ZMW|ZMK|K)?\\s*([\\d,]+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE).matcher(normalized)
+            val explicitPrincipalMinor = if (principalMatcher.find()) Money.parseToMinor(principalMatcher.group(1)) else 0L
+            val amountMinor = if (explicitPrincipalMinor > 0L) explicitPrincipalMinor else statedAmountMinor
             val lender = mLoanRepay.group(3)?.trim() ?: "Lender"
             val recipientLabel = if (!loanType.isNullOrBlank()) "$lender ($loanType Loan)" else lender
             if (amountMinor > 0L) {

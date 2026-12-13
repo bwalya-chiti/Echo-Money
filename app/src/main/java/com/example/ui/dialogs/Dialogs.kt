@@ -56,16 +56,23 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
+import com.example.data.accounting.TransactionReconciliationResult
 import com.example.data.accounting.WalletIntegrityReport
+import com.example.data.accounting.WalletSequenceAuditResult
 import com.example.data.model.JournalLine
 import com.example.data.model.Money
+import com.example.data.model.ReconciliationStatus
 import com.example.data.model.Transaction
+import com.example.data.model.TransactionSource
+import com.example.data.model.WalletReconciliationStatus
 import java.math.BigDecimal
 import java.math.RoundingMode
 import com.example.ui.components.FilterChipItem
 import com.example.ui.components.ProviderBadge
+import com.example.ui.components.ReconciliationStatusBadge
 import com.example.ui.theme.AbsoluteBlack
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
@@ -92,6 +99,8 @@ fun TransactionDetailDialog(
     onToggleInternalTransfer: (Long) -> Unit,
     onDelete: (Long) -> Unit,
     onReverseTransaction: ((Long, String) -> Unit)? = null,
+    onConfirmUnexplainedCharge: ((Long, Long, Boolean) -> Unit)? = null,
+    reconciliationResult: TransactionReconciliationResult? = null,
     loadJournalLines: (suspend (Long) -> List<JournalLine>)? = null
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -127,10 +136,15 @@ fun TransactionDetailDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         ProviderBadge(provider = transaction.provider)
+                        ReconciliationStatusBadge(
+                            status = reconciliationResult?.reconciliationStatus ?: transaction.reconciliationStatus
+                        )
                         if (transaction.status == "REVERSED") {
-                            Spacer(modifier = Modifier.width(8.dp))
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
@@ -167,12 +181,89 @@ fun TransactionDetailDialog(
                     fontWeight = FontWeight.Bold
                 )
 
-                if (transaction.fee > 0) {
+                if (transaction.direction == "DEBIT" && (transaction.totalChargesMinor > 0L || transaction.effectiveTotalDeductionMinor != transaction.amountMinor)) {
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Fee charged: ZMW ${"%.2f".format(transaction.fee)}",
+                        text = "Total deduction: ${Money.format(transaction.effectiveTotalDeductionMinor)} (Charges: ${Money.format(transaction.totalChargesMinor)})",
                         color = MutedSilver,
                         fontSize = 12.sp
                     )
+                } else if (transaction.direction == "CREDIT" && transaction.totalChargesMinor > 0L) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Net credit: ${Money.format(transaction.effectiveNetCreditMinor)} (Charges: ${Money.format(transaction.totalChargesMinor)})",
+                        color = MutedSilver,
+                        fontSize = 12.sp
+                    )
+                }
+
+                val prevBal = reconciliationResult?.previousBalanceMinor ?: transaction.previousBalanceMinor
+                val newBal = reconciliationResult?.confirmedNewBalanceMinor ?: transaction.balanceAfterMinor
+                val extraAdditionalMinor = if (
+                    transaction.direction == "DEBIT" &&
+                    prevBal != null &&
+                    newBal != null
+                ) {
+                    ((prevBal - newBal) - transaction.amountMinor - transaction.totalChargesMinor).coerceAtLeast(0L)
+                } else 0L
+                val isUnresolvedCharge = (reconciliationResult?.reconciliationStatus ?: transaction.reconciliationStatus) == ReconciliationStatus.UNRESOLVED &&
+                    extraAdditionalMinor > 0L
+
+                if (isUnresolvedCharge) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(RestrainedYellow.copy(alpha = 0.14f))
+                            .border(1.dp, RestrainedYellow.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Unexplained additional deduction of ${Money.format(extraAdditionalMinor)} detected (${Money.format(prevBal!!)} → ${Money.format(newBal!!)}).",
+                                color = SoftWhite,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp
+                            )
+                            if (onConfirmUnexplainedCharge != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onConfirmUnexplainedCharge(transaction.id, extraAdditionalMinor, false)
+                                            onDismiss()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1.3f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("confirm_charge_as_fee_button")
+                                    ) {
+                                        Text("Confirm as Fee", color = SoftWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            onConfirmUnexplainedCharge(transaction.id, extraAdditionalMinor, true)
+                                            onDismiss()
+                                        },
+                                        border = BorderStroke(1.dp, RestrainedYellow.copy(alpha = 0.6f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RestrainedYellow),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("confirm_charge_as_levy_button")
+                                    ) {
+                                        Text("As Levy", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (transaction.status == "REVERSED") {
@@ -194,6 +285,10 @@ fun TransactionDetailDialog(
                     "CASH_DEPOSIT" -> "Cash Deposit"
                     "LOAN_DISBURSEMENT" -> "Loan Received"
                     "LOAN_REPAYMENT" -> "Loan Repayment"
+                    "BANK_CHARGE" -> "Bank Service Charge"
+                    "CARD_PAYMENT" -> "Card Payment"
+                    "ATM_WITHDRAWAL" -> "ATM Withdrawal"
+                    "REFUND" -> "Refund"
                     "REVERSAL" -> "Reversal / Refund"
                     else -> transaction.transactionType.replace("_", " ").lowercase()
                         .replaceFirstChar { it.uppercase() }
@@ -201,14 +296,29 @@ fun TransactionDetailDialog(
 
                 DetailRow("Type", friendlyType)
                 DetailRow("Status", transaction.status.lowercase().replaceFirstChar { it.uppercase() })
+                DetailRow("Reconciliation", reconciliationResult?.reconciliationStatus ?: transaction.reconciliationStatus)
+                DetailRow("Source", transaction.source)
                 DetailRow("Category", transaction.categoryName)
                 transaction.recipient?.let { DetailRow("Sent To", it) }
                 transaction.sender?.let { DetailRow("Received From", it) }
                 transaction.description?.let { DetailRow("Notes", it) }
                 DetailRow("Date & Time", sdf.format(Date(transaction.transactionDate)))
 
-                transaction.balanceAfter?.let {
-                    DetailRow("Balance After", "ZMW ${"%,.2f".format(it)}")
+                DetailRow("Principal Amount", Money.format(transaction.amountMinor))
+                if (transaction.feeMinor > 0L) DetailRow("Transaction Fee", Money.format(transaction.feeMinor))
+                if (transaction.levyMinor > 0L) DetailRow("Government Levy / Tax", Money.format(transaction.levyMinor))
+                if (transaction.interestMinor > 0L) DetailRow("Interest", Money.format(transaction.interestMinor))
+                if (transaction.penaltyMinor > 0L) DetailRow("Penalty / Surcharge", Money.format(transaction.penaltyMinor))
+                if (transaction.otherChargesMinor > 0L) DetailRow("Other Charges", Money.format(transaction.otherChargesMinor))
+                if (transaction.direction == "DEBIT") {
+                    DetailRow("Total Deduction", Money.format(transaction.effectiveTotalDeductionMinor))
+                } else if (transaction.direction == "CREDIT") {
+                    DetailRow("Net Credit", Money.format(transaction.effectiveNetCreditMinor))
+                }
+                prevBal?.let { DetailRow("Previous Balance", Money.format(it)) }
+                newBal?.let { DetailRow("Confirmed New Balance", Money.format(it)) }
+                reconciliationResult?.explanation?.let {
+                    DetailRow("Reconciliation Note", it)
                 }
 
                 if (!transaction.transactionReference.isNullOrBlank()) {
@@ -470,6 +580,8 @@ fun AddManualTransactionDialog(
     var provider by remember { mutableStateOf("AIRTEL") }
     var type by remember { mutableStateOf("EXPENSE") }
     var amountText by remember { mutableStateOf("") }
+    var feeText by remember { mutableStateOf("") }
+    var levyText by remember { mutableStateOf("") }
     var recipientText by remember { mutableStateOf("") }
     var categoryText by remember { mutableStateOf("General") }
     var descText by remember { mutableStateOf("") }
@@ -492,10 +604,13 @@ fun AddManualTransactionDialog(
                 Text("Add Transaction", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text("Wallet", color = MutedSilver, fontSize = 12.sp)
+                Text("Wallet / Account", color = MutedSilver, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("AIRTEL" to "Airtel", "MTN" to "MTN").forEach { (code, label) ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("AIRTEL" to "Airtel", "MTN" to "MTN", "BANK" to "Bank", "CARD" to "Card").forEach { (code, label) ->
                         FilterChipItem(label = label, isSelected = provider == code, onClick = { provider = code })
                     }
                 }
@@ -503,7 +618,10 @@ fun AddManualTransactionDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("Transaction Type", color = MutedSilver, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     listOf(
                         "INCOME" to "Money In",
                         "EXPENSE" to "Money Out",
@@ -524,12 +642,37 @@ fun AddManualTransactionDialog(
                         amountText = it
                         errorMessage = null
                     },
-                    label = { Text("Amount (ZMW)") },
+                    label = { Text("Principal Amount (ZMW)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("manual_amount_input"),
                     colors = customTextFieldColors()
                 )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = feeText,
+                        onValueChange = { feeText = it; errorMessage = null },
+                        label = { Text("Fee (ZMW)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("manual_fee_input"),
+                        colors = customTextFieldColors()
+                    )
+                    OutlinedTextField(
+                        value = levyText,
+                        onValueChange = { levyText = it; errorMessage = null },
+                        label = { Text("Levy (ZMW)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("manual_levy_input"),
+                        colors = customTextFieldColors()
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
@@ -581,33 +724,46 @@ fun AddManualTransactionDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            val amt = amountText.trim().toDoubleOrNull()
-                            if (amt == null || amt <= 0.0) {
+                            val amountMinor = parseAmountToMinor(amountText)
+                            val feeMinor = if (feeText.isBlank()) 0L else parseAmountToMinor(feeText)
+                            val levyMinor = if (levyText.isBlank()) 0L else parseAmountToMinor(levyText)
+                            if (amountMinor == null || amountMinor <= 0L) {
                                 errorMessage = "Please enter an amount greater than 0."
+                            } else if (feeMinor == null || feeMinor < 0L || levyMinor == null || levyMinor < 0L) {
+                                errorMessage = "Fee and levy must be valid amounts."
                             } else {
                                 val resolvedType = when (type) {
                                     "INCOME" -> "INCOMING_TRANSFER"
-                                    "EXPENSE" -> "OUTGOING_TRANSFER"
-                                    else -> type
+                                    "EXPENSE" -> if (provider == "CARD") "CARD_PAYMENT" else "OUTGOING_TRANSFER"
+                                    else -> if (provider == "BANK" || provider == "CARD") "ATM_WITHDRAWAL" else type
                                 }
                                 val resolvedDirection = if (type == "INCOME") "CREDIT" else "DEBIT"
+                                val totalCharges = feeMinor + levyMinor
+                                val totalDed = if (resolvedDirection == "DEBIT") amountMinor + totalCharges else 0L
+                                val netCred = if (resolvedDirection == "CREDIT") (amountMinor - totalCharges).coerceAtLeast(0L) else 0L
                                 val txn = Transaction(
                                     provider = provider,
                                     transactionType = resolvedType,
                                     direction = resolvedDirection,
-                                    amount = amt,
+                                    amountMinor = amountMinor,
+                                    feeMinor = feeMinor,
+                                    levyMinor = levyMinor,
+                                    totalDeductionMinor = totalDed,
+                                    netCreditMinor = netCred,
                                     categoryName = categoryText.ifBlank { if (type == "CASH_WITHDRAWAL") "Cash Withdrawal" else "General" },
                                     recipient = if (type != "INCOME") recipientText.ifBlank { null } else null,
                                     sender = if (type == "INCOME") recipientText.ifBlank { null } else null,
                                     description = descText.ifBlank { null },
-                                    transactionDate = System.currentTimeMillis()
+                                    transactionDate = System.currentTimeMillis(),
+                                    reconciliationStatus = ReconciliationStatus.CALCULATED,
+                                    source = TransactionSource.MANUAL
                                 )
                                 onSave(txn)
                                 onDismiss()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("save_manual_txn_button")
                     ) {
                         Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
                     }
@@ -647,9 +803,11 @@ fun ReconcileDialog(
     currentCalculated: Double,
     hasReportedSmsBalance: Boolean = true,
     integrity: WalletIntegrityReport? = null,
+    auditResult: WalletSequenceAuditResult? = null,
     onDismiss: () -> Unit,
     onSaveOpeningBalance: (Double) -> Unit,
     onReconcile: (Double) -> Unit,
+    onReconcileWithReason: ((Double, String) -> Unit)? = null,
     onQuickSyncToSms: (() -> Unit)? = null
 ) {
     val openingMinor = integrity?.openingBalanceMinor ?: Money.fromZmw(currentOpeningBalance)
@@ -670,6 +828,7 @@ fun ReconcileDialog(
             else -> mutableStateOf("")
         }
     }
+    var adjustmentReason by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val parsedOpeningMinor = parseAmountToMinor(openingInput)
@@ -689,7 +848,17 @@ fun ReconcileDialog(
                     .padding(20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                Text("Update $provider Balance", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Update $provider Balance", color = SoftWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    ReconciliationStatusBadge(
+                        status = auditResult?.walletStatus
+                            ?: if (!hasReportedSmsBalance) WalletReconciliationStatus.UNRECONCILED else if (calculatedMinor == reportedMinor) WalletReconciliationStatus.VERIFIED else WalletReconciliationStatus.DISCREPANCY
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Clear Balance Formula Card
@@ -746,14 +915,18 @@ fun ReconcileDialog(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             val impliedOpening = integrity.impliedOpeningFromLatestSmsMinor
+                            val candidateNote = auditResult?.candidateExplanations?.firstOrNull()
                             Text(
-                                text = if (integrity.hasChainGaps) {
-                                    val firstGap = integrity.chainBreaks.first()
-                                    "${integrity.chainBreaks.size} SMS gap(s) found (${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "a recent transaction"})."
-                                } else if (impliedOpening != null) {
-                                    "Your ${integrity.postedTransactionCount} recorded SMS match sequentially with zero gaps. Implied starting balance: ${Money.format(impliedOpening)}."
-                                } else {
-                                    "Your ledger balance differs from your latest SMS."
+                                text = when {
+                                    !candidateNote.isNullOrBlank() -> candidateNote
+                                    integrity.hasChainGaps -> {
+                                        val firstGap = integrity.chainBreaks.first()
+                                        "${integrity.chainBreaks.size} SMS gap(s) found (${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "a recent transaction"})."
+                                    }
+                                    impliedOpening != null -> {
+                                        "Your ${integrity.postedTransactionCount} recorded SMS match sequentially with zero gaps. Implied starting balance: ${Money.format(impliedOpening)}."
+                                    }
+                                    else -> "Your ledger balance differs from your latest SMS."
                                 },
                                 color = SoftWhite,
                                 fontSize = 11.sp,
@@ -874,13 +1047,27 @@ fun ReconcileDialog(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = adjustmentReason,
+                    onValueChange = { adjustmentReason = it },
+                    label = { Text("Adjustment Reason (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("reconcile_reason_input"),
+                    colors = customTextFieldColors()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
                         val bal = parseAmountInput(targetInput)
                         if (bal == null || bal < 0.0) {
                             errorMessage = "Please enter a valid current balance."
                         } else {
-                            onReconcile(bal)
+                            val cleanReason = adjustmentReason.ifBlank { "Manual wallet reconciliation to confirmed balance" }
+                            if (onReconcileWithReason != null) {
+                                onReconcileWithReason(bal, cleanReason)
+                            } else {
+                                onReconcile(bal)
+                            }
                             onDismiss()
                         }
                     },
@@ -1106,8 +1293,11 @@ fun SmsTestLabDialog(
                         Text("Test a Custom SMS Message", color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("AirtelMoney", "MTNMoMo").forEach { s ->
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("AirtelMoney", "MTNMoMo", "ZanacoBank", "CardAlert").forEach { s ->
                                 FilterChipItem(label = s, isSelected = customSender == s, onClick = { customSender = s })
                             }
                         }
@@ -1234,6 +1424,117 @@ fun SetPinDialog(
                     ) {
                         Text("Save PIN", color = SoftWhite, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SmsPermissionHelpDialog(
+    onDismiss: () -> Unit,
+    onOpenAppSettings: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .border(BorderStroke(1.dp, GlassBorderBrush), RoundedCornerShape(20.dp)),
+            color = ObsidianBlack
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Enable SMS Access",
+                        color = SoftWhite,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = MutedSilver)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Android 13+ phones automatically block SMS permissions for apps installed outside Google Play (Restricted Settings), even when signed.",
+                    color = MutedSilver,
+                    fontSize = 12.sp
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianGlassCard)
+                        .border(BorderStroke(1.dp, GlassBorderDefault), RoundedCornerShape(12.dp))
+                        .padding(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "How to allow SMS on Android 13 / 14 / 15+:",
+                            color = ElectricIndigoLight,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text("1. Tap Open App Settings below.", color = SoftWhite, fontSize = 12.sp)
+                        Text(
+                            "2. Tap the 3-dot menu (⋮) in the top-right corner of App Info and choose \"Allow restricted settings\" (if available).",
+                            color = SoftWhite,
+                            fontSize = 12.sp
+                        )
+                        Text("3. Open Permissions → SMS → select Allow, then return here.", color = SoftWhite, fontSize = 12.sp)
+                        Text(
+                            "Tip: You can also import CSV statements or paste SMS in Settings if your device restricts SMS.",
+                            color = MutedSilver,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenAppSettings()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("open_sms_app_settings_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricIndigo,
+                        contentColor = SoftWhite
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Open App Settings", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("dismiss_sms_help_button"),
+                    border = BorderStroke(1.dp, GlassBorderDefault),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Not Now", color = MutedSilver)
                 }
             }
         }

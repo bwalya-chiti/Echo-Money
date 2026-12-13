@@ -4,20 +4,27 @@ import androidx.room.withTransaction
 import com.example.data.AppDatabase
 import com.example.data.accounting.AccountingEngine
 import com.example.data.accounting.ReconciliationEngine
+import com.example.data.accounting.TariffEngine
 import com.example.data.model.Account
 import com.example.data.model.AppSetting
 import com.example.data.model.AuditEvent
+import com.example.data.model.BalanceAdjustment
 import com.example.data.model.Category
 import com.example.data.model.InternalTransfer
 import com.example.data.model.JournalLine
 import com.example.data.model.Money
 import com.example.data.model.ReconciliationDiscrepancy
+import com.example.data.model.ReconciliationRecord
+import com.example.data.model.ReconciliationStatus
 import com.example.data.model.SmsLog
+import com.example.data.model.TariffRule
 import com.example.data.model.Transaction
 import com.example.data.model.TransactionRelationship
+import com.example.data.model.TransactionSource
 import com.example.parser.ParsedTransaction
 import com.example.parser.SmsMessageClassifier
 import com.example.parser.SmsParsingEngine
+import com.example.parser.StatementImportParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +47,13 @@ sealed class IngestionResult {
     data class ReviewNeeded(val transaction: Transaction) : IngestionResult()
 }
 
+data class StatementCsvImportSummary(
+    val importedCount: Int,
+    val duplicateCount: Int,
+    val skippedRows: Int,
+    val warnings: List<String>
+)
+
 class TransactionRepository(private val database: AppDatabase) {
 
     private val ledgerMutex = Mutex()
@@ -54,6 +68,9 @@ class TransactionRepository(private val database: AppDatabase) {
     private val smsLogDao = database.smsLogDao()
     private val internalTransferDao = database.internalTransferDao()
     private val appSettingDao = database.appSettingDao()
+    private val tariffRuleDao = database.tariffRuleDao()
+    private val reconciliationRecordDao = database.reconciliationRecordDao()
+    private val balanceAdjustmentDao = database.balanceAdjustmentDao()
 
     val accountsFlow: Flow<List<Account>> = accountDao.getAllAccountsFlow()
     val transactionsFlow: Flow<List<Transaction>> = transactionDao.getAllTransactionsFlow()
@@ -63,6 +80,9 @@ class TransactionRepository(private val database: AppDatabase) {
     val reviewNeededFlow: Flow<List<Transaction>> = transactionDao.getTransactionsNeedingReviewFlow()
     val discrepanciesFlow: Flow<List<ReconciliationDiscrepancy>> = discrepancyDao.getUnresolvedDiscrepanciesFlow()
     val auditEventsFlow: Flow<List<AuditEvent>> = auditEventDao.getAllAuditEventsFlow()
+    val tariffRulesFlow: Flow<List<TariffRule>> = tariffRuleDao.getAllTariffRulesFlow()
+    val reconciliationRecordsFlow: Flow<List<ReconciliationRecord>> = reconciliationRecordDao.getAllRecordsFlow()
+    val balanceAdjustmentsFlow: Flow<List<BalanceAdjustment>> = balanceAdjustmentDao.getAllAdjustmentsFlow()
 
     suspend fun getAccounts(): List<Account> = withContext(Dispatchers.IO) {
         accountDao.getAllAccounts()
@@ -133,6 +153,8 @@ class TransactionRepository(private val database: AppDatabase) {
         ledgerMutex.withLock {
             database.withTransaction {
                 val normalizedProvider = provider.uppercase(Locale.ENGLISH).trim()
+                ensureWalletAccountLocked(normalizedProvider)
+                val previousOpening = accountDao.getAccountByProvider(normalizedProvider)?.openingBalanceMinor ?: 0L
                 ReconciliationEngine.repairAndSyncLedger(database)
                 accountDao.updateOpeningBalanceMinor(normalizedProvider, minor)
                 val account = accountDao.getAccountByProvider(normalizedProvider)
@@ -145,12 +167,28 @@ class TransactionRepository(private val database: AppDatabase) {
                         System.currentTimeMillis()
                     )
                 } else {
+                    val calculated = ReconciliationEngine.calculateRunningBalance(database, normalizedProvider)
+                    accountDao.updateCalculatedAndStatus(
+                        normalizedProvider,
+                        calculated,
+                        com.example.data.model.WalletReconciliationStatus.PROVISIONAL
+                    )
                     accountDao.updateIsReconciled(normalizedProvider, true)
                     discrepancyDao.resolveAllForProvider(
                         normalizedProvider,
                         "Starting balance updated to ${Money.format(minor)}"
                     )
                 }
+                balanceAdjustmentDao.insertAdjustment(
+                    BalanceAdjustment(
+                        walletId = account?.id ?: 0L,
+                        provider = normalizedProvider,
+                        previousBalanceMinor = previousOpening,
+                        adjustedBalanceMinor = minor,
+                        differenceMinor = minor - previousOpening,
+                        reason = "Opening balance updated manually"
+                    )
+                )
                 auditEventDao.insertAuditEvent(
                     AuditEvent(
                         eventType = "OPENING_BALANCE_UPDATED",
@@ -166,22 +204,55 @@ class TransactionRepository(private val database: AppDatabase) {
     suspend fun reconcileAccount(provider: String, targetBalance: Double) =
         reconcileAccountMinor(provider, Money.fromZmw(targetBalance))
 
-    suspend fun reconcileAccountMinor(provider: String, targetMinor: Long) = withContext(Dispatchers.IO) {
+    suspend fun reconcileAccountMinor(
+        provider: String,
+        targetMinor: Long,
+        reason: String = "Manual wallet reconciliation to confirmed balance"
+    ) = withContext(Dispatchers.IO) {
         ledgerMutex.withLock {
             database.withTransaction {
                 val normalizedProvider = provider.uppercase(Locale.ENGLISH).trim()
+                val account = ensureWalletAccountLocked(normalizedProvider)
                 ReconciliationEngine.repairAndSyncLedger(database)
+                val previousCalculated = ReconciliationEngine.calculateRunningBalance(database, normalizedProvider)
                 val netMovementMinor = ReconciliationEngine.calculateNetLedgerMovementMinor(database, normalizedProvider)
                 val neededOpeningMinor = targetMinor - netMovementMinor
                 val now = System.currentTimeMillis()
 
                 accountDao.updateOpeningBalanceMinor(normalizedProvider, neededOpeningMinor)
                 accountDao.markReconciledMinor(normalizedProvider, targetMinor, now)
-                // Preserve existing SMS timestamp anchor instead of overwriting with 'now',
-                // so future SMS arriving with carrier clock skew or same-day timestamps still update lastReportedBalanceMinor cleanly.
+                accountDao.updateCalculatedAndStatus(
+                    normalizedProvider,
+                    targetMinor,
+                    com.example.data.model.WalletReconciliationStatus.VERIFIED
+                )
+                accountDao.updateIsReconciled(normalizedProvider, true)
                 discrepancyDao.resolveAllForProvider(
                     normalizedProvider,
                     "Reconciled to ${Money.format(targetMinor)} (opening adjusted to ${Money.format(neededOpeningMinor)})"
+                )
+                balanceAdjustmentDao.insertAdjustment(
+                    BalanceAdjustment(
+                        walletId = account.id,
+                        provider = normalizedProvider,
+                        previousBalanceMinor = previousCalculated,
+                        adjustedBalanceMinor = targetMinor,
+                        differenceMinor = targetMinor - previousCalculated,
+                        reason = reason
+                    )
+                )
+                reconciliationRecordDao.insertRecord(
+                    ReconciliationRecord(
+                        walletId = account.id,
+                        provider = normalizedProvider,
+                        expectedBalanceMinor = previousCalculated,
+                        confirmedBalanceMinor = targetMinor,
+                        discrepancyAmountMinor = previousCalculated - targetMinor,
+                        reconciliationMethod = "MANUAL_ADJUSTMENT",
+                        status = com.example.data.model.WalletReconciliationStatus.VERIFIED,
+                        notes = reason,
+                        createdAt = now
+                    )
                 )
                 auditEventDao.insertAuditEvent(
                     AuditEvent(
@@ -193,6 +264,81 @@ class TransactionRepository(private val database: AppDatabase) {
                 )
             }
         }
+    }
+
+    suspend fun confirmUnexplainedChargeAsFee(
+        transactionId: Long,
+        additionalChargeMinor: Long,
+        treatAsLevy: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val txn = transactionDao.getTransactionById(transactionId) ?: return@withTransaction
+                if (additionalChargeMinor <= 0L) return@withTransaction
+                val updated = if (treatAsLevy) {
+                    txn.copy(
+                        levyMinor = txn.levyMinor + additionalChargeMinor,
+                        totalDeductionMinor = txn.amountMinor + txn.feeMinor + txn.levyMinor + additionalChargeMinor + txn.interestMinor + txn.penaltyMinor + txn.otherChargesMinor,
+                        needsReview = false,
+                        reviewReason = null,
+                        status = "SUCCESSFUL",
+                        reconciliationStatus = ReconciliationStatus.VERIFIED
+                    )
+                } else {
+                    txn.copy(
+                        feeMinor = txn.feeMinor + additionalChargeMinor,
+                        totalDeductionMinor = txn.amountMinor + txn.feeMinor + additionalChargeMinor + txn.levyMinor + txn.interestMinor + txn.penaltyMinor + txn.otherChargesMinor,
+                        needsReview = false,
+                        reviewReason = null,
+                        status = "SUCCESSFUL",
+                        reconciliationStatus = ReconciliationStatus.VERIFIED
+                    )
+                }
+                transactionDao.updateTransaction(updated)
+                journalDao.deleteJournalForTransaction(updated.id)
+                AccountingEngine.postTransaction(database, updated)
+                reAuditAccountIfNeeded(updated.provider, updated.transactionReference, System.currentTimeMillis())
+                auditEventDao.insertAuditEvent(
+                    AuditEvent(
+                        eventType = "CHARGE_CONFIRMED",
+                        recordTable = "transactions",
+                        recordId = updated.id,
+                        details = "Confirmed ${Money.format(additionalChargeMinor)} ${if (treatAsLevy) "levy" else "fee"} on #${updated.id}"
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun addTariffRule(rule: TariffRule): Long = withContext(Dispatchers.IO) {
+        tariffRuleDao.insertTariffRule(rule)
+    }
+
+    suspend fun deleteTariffRule(ruleId: Long) = withContext(Dispatchers.IO) {
+        tariffRuleDao.deleteTariffRule(ruleId)
+    }
+
+    private suspend fun ensureWalletAccountLocked(provider: String): Account {
+        val normalized = provider.uppercase(Locale.ENGLISH).trim()
+        val existing = accountDao.getAccountByProvider(normalized)
+        if (existing != null) return existing
+        val code = AccountingEngine.getWalletAccountCode(normalized)
+        val displayName = when (normalized) {
+            "AIRTEL" -> "Airtel Money Zambia"
+            "MTN" -> "MTN Mobile Money Zambia"
+            "BANK" -> "Bank Account"
+            "CARD" -> "Debit / Credit Card"
+            else -> "$normalized Wallet"
+        }
+        val acc = Account(
+            provider = normalized,
+            accountCode = code,
+            accountName = displayName,
+            accountType = "ASSET",
+            openingBalanceMinor = 0L
+        )
+        val newId = accountDao.insertAccount(acc)
+        return if (newId > 0L) acc.copy(id = newId) else (accountDao.getAccountByProvider(normalized) ?: acc)
     }
 
     private suspend fun reAuditAccountIfNeeded(provider: String, reference: String?, timestamp: Long) {
@@ -245,10 +391,18 @@ class TransactionRepository(private val database: AppDatabase) {
         ledgerMutex.withLock {
             database.withTransaction {
                 val normalizedProvider = transaction.provider.uppercase(Locale.ENGLISH).trim()
-                val account = accountDao.getAccountByProvider(normalizedProvider)
+                val account = ensureWalletAccountLocked(normalizedProvider)
+                val totalDed = if (transaction.direction == "DEBIT") {
+                    transaction.amountMinor + transaction.totalChargesMinor
+                } else 0L
+                val netCred = if (transaction.direction == "CREDIT") {
+                    (transaction.amountMinor - transaction.totalChargesMinor).coerceAtLeast(0L)
+                } else 0L
                 val normalizedTxn = transaction.copy(
                     provider = normalizedProvider,
-                    accountId = if (transaction.accountId == 0L) (account?.id ?: 0L) else transaction.accountId
+                    accountId = if (transaction.accountId == 0L) account.id else transaction.accountId,
+                    totalDeductionMinor = if (transaction.totalDeductionMinor > 0L) transaction.totalDeductionMinor else totalDed,
+                    netCreditMinor = if (transaction.netCreditMinor > 0L) transaction.netCreditMinor else netCred
                 )
                 val id = transactionDao.insertTransaction(normalizedTxn)
                 val saved = normalizedTxn.copy(id = id)
@@ -520,20 +674,63 @@ class TransactionRepository(private val database: AppDatabase) {
         sender: String?,
         body: String,
         fallbackTimestamp: Long? = null,
-        handsFreeAutoPost: Boolean = true
+        handsFreeAutoPost: Boolean = true,
+        includeBankAndCard: Boolean = false
     ): IngestionResult = withContext(Dispatchers.IO) {
         ledgerMutex.withLock {
             database.withTransaction {
-                processIncomingSmsLocked(sender, body, fallbackTimestamp, handsFreeAutoPost)
+                processIncomingSmsLocked(sender, body, fallbackTimestamp, handsFreeAutoPost, includeBankAndCard)
             }
         }
+    }
+
+    suspend fun importStatementCsv(
+        csvContent: String,
+        defaultProvider: String = "BANK",
+        statementIdentifier: String? = null
+    ): StatementCsvImportSummary = withContext(Dispatchers.IO) {
+        val parsedResult = StatementImportParser.parseCsv(csvContent, defaultProvider, statementIdentifier)
+        var imported = 0
+        var duplicates = 0
+        ledgerMutex.withLock {
+            database.withTransaction {
+                val affectedProviders = mutableSetOf<String>()
+                for (parsed in parsedResult.parsedTransactions) {
+                    val outcome = ingestParsedTransactionLocked(
+                        parsed = parsed,
+                        sender = parsed.provider,
+                        body = parsed.rawSms,
+                        hash = SmsParsingEngine.hashMessage(parsed.provider, "${parsed.originalMessageIdentifier}:${parsed.rawSms}"),
+                        handsFreeAutoPost = true
+                    )
+                    when (outcome) {
+                        is IngestionResult.Success, is IngestionResult.Merged -> {
+                            imported++
+                            affectedProviders.add(parsed.provider)
+                        }
+                        is IngestionResult.Duplicate -> duplicates++
+                        else -> Unit
+                    }
+                }
+                for (prov in affectedProviders) {
+                    reAuditAccountIfNeeded(prov, statementIdentifier ?: "STATEMENT_IMPORT", System.currentTimeMillis())
+                }
+            }
+        }
+        StatementCsvImportSummary(
+            importedCount = imported,
+            duplicateCount = duplicates,
+            skippedRows = parsedResult.skippedRows,
+            warnings = parsedResult.warnings
+        )
     }
 
     private suspend fun processIncomingSmsLocked(
         sender: String?,
         body: String,
         fallbackTimestamp: Long?,
-        handsFreeAutoPost: Boolean
+        handsFreeAutoPost: Boolean,
+        includeBankAndCard: Boolean = false
     ): IngestionResult {
         val hash = SmsParsingEngine.hashMessage(sender, body)
 
@@ -556,7 +753,11 @@ class TransactionRepository(private val database: AppDatabase) {
         )
 
         // 2. Parse SMS with specialized parsers
-        val parsed: ParsedTransaction? = SmsParsingEngine.parse(sender, body, fallbackTimestamp)
+        val parsed: ParsedTransaction? = if (includeBankAndCard) {
+            SmsParsingEngine.parseIncludingBankAndCard(sender, body, fallbackTimestamp)
+        } else {
+            SmsParsingEngine.parse(sender, body, fallbackTimestamp)
+        }
         if (parsed == null) {
             val isNonTxn = SmsMessageClassifier.isNonTransactionalMessage(sender, body)
             smsLogDao.insertLog(
@@ -573,6 +774,17 @@ class TransactionRepository(private val database: AppDatabase) {
                 if (isNonTxn) "Ignored non-transactional message" else "Unrecognized transaction format from SMS"
             )
         }
+
+        return ingestParsedTransactionLocked(parsed, sender, body, hash, handsFreeAutoPost)
+    }
+
+    private suspend fun ingestParsedTransactionLocked(
+        parsed: ParsedTransaction,
+        sender: String?,
+        body: String,
+        hash: String,
+        handsFreeAutoPost: Boolean
+    ): IngestionResult {
 
         // 3. Handle Balance-Only Notifications (Evidence of balance, zero ledger distortion)
         if (parsed.transactionType == "BALANCE_UPDATE") {
@@ -658,16 +870,33 @@ class TransactionRepository(private val database: AppDatabase) {
                     else -> existing.description
                 }
                 val mergedBalance = parsed.balanceAfterMinor ?: existing.balanceAfterMinor
+                val mergedPrevBalance = parsed.previousBalanceMinor ?: existing.previousBalanceMinor
                 val mergedFee = maxOf(existing.feeMinor, parsed.feeMinor)
+                val mergedLevy = maxOf(existing.levyMinor, parsed.levyMinor)
+                val mergedInterest = maxOf(existing.interestMinor, parsed.interestMinor)
+                val mergedPenalty = maxOf(existing.penaltyMinor, parsed.penaltyMinor)
+                val mergedOther = maxOf(existing.otherChargesMinor, parsed.otherChargesMinor)
                 val mergedIsInternal = existing.isInternalTransfer || parsed.isPotentialInternalTransfer
+                val mergedChargesTotal = Money.totalChargesMinor(mergedFee, mergedLevy, mergedInterest, mergedPenalty, mergedOther)
+                val mergedTotalDeduction = if (existing.direction == "DEBIT") {
+                    if (mergedPrevBalance != null && mergedBalance != null) {
+                        (mergedPrevBalance - mergedBalance).coerceAtLeast(0L)
+                    } else existing.amountMinor + mergedChargesTotal
+                } else existing.totalDeductionMinor
 
                 val merged = existing.copy(
                     recipient = mergedRecipient,
                     sender = mergedSender,
-                    merchantOrAgent = mergedMerchantOrAgent,
+                    merchantOrAgent = parsed.merchantOrAgent ?: existing.merchantOrAgent,
                     description = mergedDescription,
+                    previousBalanceMinor = mergedPrevBalance,
                     balanceAfterMinor = mergedBalance,
                     feeMinor = mergedFee,
+                    levyMinor = mergedLevy,
+                    interestMinor = mergedInterest,
+                    penaltyMinor = mergedPenalty,
+                    otherChargesMinor = mergedOther,
+                    totalDeductionMinor = mergedTotalDeduction,
                     isInternalTransfer = mergedIsInternal,
                     categoryName = if (mergedIsInternal && existing.categoryName != "Internal Account Transfer") "Internal Account Transfer" else existing.categoryName
                 )
@@ -722,9 +951,9 @@ class TransactionRepository(private val database: AppDatabase) {
                         rawBody = body
                     )
                 )
-                val account = accountDao.getAccountByProvider(parsed.provider)
+                val account = ensureWalletAccountLocked(parsed.provider)
                 val reviewTxn = Transaction(
-                    accountId = account?.id ?: 0L,
+                    accountId = account.id,
                     provider = parsed.provider,
                     transactionReference = parsed.transactionReference,
                     transactionType = parsed.transactionType,
@@ -733,6 +962,11 @@ class TransactionRepository(private val database: AppDatabase) {
                     categoryName = parsed.categoryName,
                     amountMinor = parsed.amountMinor,
                     feeMinor = parsed.feeMinor,
+                    levyMinor = parsed.levyMinor,
+                    interestMinor = parsed.interestMinor,
+                    penaltyMinor = parsed.penaltyMinor,
+                    otherChargesMinor = parsed.otherChargesMinor,
+                    previousBalanceMinor = parsed.previousBalanceMinor,
                     sender = parsed.sender,
                     recipient = parsed.recipient,
                     merchantOrAgent = parsed.merchantOrAgent,
@@ -742,7 +976,10 @@ class TransactionRepository(private val database: AppDatabase) {
                     rawSms = parsed.rawSms,
                     classificationConfidence = 0.5f,
                     needsReview = true,
-                    reviewReason = "Probable duplicate: exact amount within 5 min window"
+                    reviewReason = "Probable duplicate: exact amount within 5 min window",
+                    reconciliationStatus = ReconciliationStatus.PENDING,
+                    source = parsed.source,
+                    originalMessageIdentifier = parsed.originalMessageIdentifier ?: hash
                 )
                 val id = transactionDao.insertTransaction(reviewTxn)
                 return IngestionResult.ReviewNeeded(reviewTxn.copy(id = id))
@@ -751,11 +988,16 @@ class TransactionRepository(private val database: AppDatabase) {
 
         // 6. Handle Reversals & Relationships
         var originalTxnId: Long? = null
-        if (parsed.transactionType == "REVERSAL" && !parsed.originalTransactionReference.isNullOrBlank()) {
+        if ((parsed.transactionType == "REVERSAL" || parsed.transactionType == "REFUND") && !parsed.originalTransactionReference.isNullOrBlank()) {
             val original = transactionDao.getTransactionByReference(parsed.provider, parsed.originalTransactionReference)
             if (original != null) {
                 originalTxnId = original.id
-                transactionDao.updateTransaction(original.copy(status = "REVERSED"))
+                transactionDao.updateTransaction(
+                    original.copy(
+                        status = "REVERSED",
+                        reconciliationStatus = ReconciliationStatus.REVERSED
+                    )
+                )
             }
         }
 
@@ -781,13 +1023,61 @@ class TransactionRepository(private val database: AppDatabase) {
             )
         }
 
-        val account = accountDao.getAccountByProvider(parsed.provider)
-        val accountId = account?.id ?: 0L
+        val account = ensureWalletAccountLocked(parsed.provider)
+        val accountId = account.id
 
         val effectiveRequiresReview = if (handsFreeAutoPost && !parsed.transactionReference.isNullOrBlank()) {
             false
         } else {
             parsed.requiresReview
+        }
+
+        // Optional secondary Tariff estimation ONLY when no confirmed balance and no stated charges exist
+        val activeRules = tariffRuleDao.getActiveTariffRulesForProvider(parsed.provider)
+        val explicitCharges = parsed.totalChargesMinor
+        val tariffMatch = if (!effectiveRequiresReview &&
+            parsed.direction == "DEBIT" &&
+            explicitCharges == 0L &&
+            parsed.balanceAfterMinor == null
+        ) {
+            TariffEngine.findMatchingTariff(
+                provider = parsed.provider,
+                transactionType = parsed.transactionType,
+                amountMinor = parsed.amountMinor,
+                transactionTimestamp = parsed.transactionDate,
+                rules = activeRules
+            )
+        } else null
+
+        val effectiveFeeMinor = if (tariffMatch != null && parsed.feeMinor == 0L) tariffMatch.feeMinor else parsed.feeMinor
+        val effectiveLevyMinor = if (tariffMatch != null && parsed.levyMinor == 0L) tariffMatch.levyMinor else parsed.levyMinor
+        val combinedChargesMinor = Money.totalChargesMinor(
+            effectiveFeeMinor,
+            effectiveLevyMinor,
+            parsed.interestMinor,
+            parsed.penaltyMinor,
+            parsed.otherChargesMinor
+        )
+        val computedTotalDeduction = if (parsed.direction == "DEBIT") {
+            if (parsed.previousBalanceMinor != null && parsed.balanceAfterMinor != null) {
+                (parsed.previousBalanceMinor - parsed.balanceAfterMinor).coerceAtLeast(0L)
+            } else {
+                parsed.amountMinor + combinedChargesMinor
+            }
+        } else 0L
+        val computedNetCredit = if (parsed.direction == "CREDIT") {
+            if (parsed.previousBalanceMinor != null && parsed.balanceAfterMinor != null) {
+                (parsed.balanceAfterMinor - parsed.previousBalanceMinor).coerceAtLeast(0L)
+            } else {
+                (parsed.amountMinor - combinedChargesMinor).coerceAtLeast(0L)
+            }
+        } else 0L
+
+        val initialReconStatus = when {
+            effectiveRequiresReview -> ReconciliationStatus.PENDING
+            tariffMatch != null -> ReconciliationStatus.ESTIMATED
+            parsed.balanceAfterMinor != null -> ReconciliationStatus.VERIFIED
+            else -> ReconciliationStatus.CALCULATED
         }
 
         val transaction = Transaction(
@@ -800,7 +1090,14 @@ class TransactionRepository(private val database: AppDatabase) {
             categoryName = parsed.categoryName,
             amountMinor = parsed.amountMinor,
             currency = parsed.currency,
-            feeMinor = parsed.feeMinor,
+            feeMinor = effectiveFeeMinor,
+            levyMinor = effectiveLevyMinor,
+            interestMinor = parsed.interestMinor,
+            penaltyMinor = parsed.penaltyMinor,
+            otherChargesMinor = parsed.otherChargesMinor,
+            totalDeductionMinor = computedTotalDeduction,
+            netCreditMinor = computedNetCredit,
+            previousBalanceMinor = parsed.previousBalanceMinor,
             sender = parsed.sender,
             recipient = parsed.recipient,
             merchantOrAgent = parsed.merchantOrAgent,
@@ -814,7 +1111,11 @@ class TransactionRepository(private val database: AppDatabase) {
             isInternalTransfer = false,
             transferGroupId = null,
             needsReview = effectiveRequiresReview,
-            reviewReason = if (effectiveRequiresReview) parsed.reviewReason else null
+            reviewReason = if (effectiveRequiresReview) parsed.reviewReason else null,
+            reconciliationStatus = initialReconStatus,
+            source = parsed.source,
+            originalMessageIdentifier = parsed.originalMessageIdentifier ?: hash,
+            appliedTariffRuleId = tariffMatch?.rule?.id
         )
 
         val insertedId = transactionDao.insertTransaction(transaction)
@@ -1122,7 +1423,7 @@ class TransactionRepository(private val database: AppDatabase) {
             totalJournalEntries = journalCount,
             totalAuditEvents = auditCount,
             unresolvedDiscrepancies = unresolvedDisc,
-            databaseVersion = 3,
+            databaseVersion = 4,
             walModeActive = true
         )
     }
@@ -1139,6 +1440,6 @@ data class SystemDiagnostics(
     val totalJournalEntries: Int,
     val totalAuditEvents: Int,
     val unresolvedDiscrepancies: Int,
-    val databaseVersion: Int = 3,
+    val databaseVersion: Int = 4,
     val walModeActive: Boolean = true
 )

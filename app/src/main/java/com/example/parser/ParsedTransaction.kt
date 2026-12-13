@@ -1,9 +1,10 @@
 package com.example.parser
 
 import com.example.data.model.Money
+import com.example.data.model.TransactionSource
 
 data class ParsedTransaction(
-    val provider: String, // AIRTEL, MTN, CASH, UNKNOWN
+    val provider: String, // AIRTEL, MTN, BANK, CARD, CASH, UNKNOWN
     val transactionType: String, // INCOMING_TRANSFER, OUTGOING_TRANSFER, MERCHANT_PAYMENT, CASH_WITHDRAWAL, CASH_DEPOSIT, LOAN_DISBURSEMENT, LOAN_REPAYMENT, FEE, REFUND, REVERSAL, FAILED, BALANCE_UPDATE
     val direction: String = "DEBIT", // CREDIT, DEBIT, NONE
     val status: String = "SUCCESSFUL", // SUCCESSFUL, FAILED, PENDING, REVERSED, UNKNOWN
@@ -11,12 +12,17 @@ data class ParsedTransaction(
     val amountMinor: Long,
     val currency: String = "ZMW",
     val feeMinor: Long = 0L,
+    val levyMinor: Long = 0L,
+    val interestMinor: Long = 0L,
+    val penaltyMinor: Long = 0L,
+    val otherChargesMinor: Long = 0L,
     val sender: String? = null,
     val recipient: String? = null,
     val merchantOrAgent: String? = null,
     val description: String? = null,
     val transactionReference: String? = null,
     val originalTransactionReference: String? = null,
+    val previousBalanceMinor: Long? = null,
     val balanceAfterMinor: Long? = null,
     val transactionDate: Long = System.currentTimeMillis(),
     val hasExplicitDate: Boolean = false,
@@ -24,13 +30,21 @@ data class ParsedTransaction(
     val confidence: Float = 1.0f,
     val isPotentialInternalTransfer: Boolean = false,
     val requiresReview: Boolean = false,
-    val reviewReason: String? = null
+    val reviewReason: String? = null,
+    val source: String = TransactionSource.SMS,
+    val originalMessageIdentifier: String? = null
 ) {
     val amount: Double
         get() = Money.toZmw(amountMinor)
 
     val fee: Double
         get() = Money.toZmw(feeMinor)
+
+    val totalChargesMinor: Long
+        get() = Money.totalChargesMinor(feeMinor, levyMinor, interestMinor, penaltyMinor, otherChargesMinor)
+
+    val previousBalance: Double?
+        get() = previousBalanceMinor?.let { Money.toZmw(it) }
 
     val balanceAfter: Double?
         get() = balanceAfterMinor?.let { Money.toZmw(it) }

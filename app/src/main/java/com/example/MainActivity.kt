@@ -81,6 +81,7 @@ import com.example.data.model.Transaction
 import com.example.ui.dialogs.AddManualTransactionDialog
 import com.example.ui.dialogs.ReconcileDialog
 import com.example.ui.dialogs.SetPinDialog
+import com.example.ui.dialogs.SmsPermissionHelpDialog
 import com.example.ui.dialogs.TransactionDetailDialog
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AnalyticsScreen
@@ -140,7 +141,7 @@ class MainActivity : FragmentActivity() {
         val hasReceiveSms = ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
         val hasReadSms = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
         val hasNotif = com.example.sms.NotificationHelper.hasNotificationPermission(this)
-        viewModel.setSmsPermissionGranted(hasReceiveSms)
+        viewModel.setSmsPermissionGranted(hasReceiveSms && hasReadSms)
         viewModel.setNotificationPermissionGranted(hasNotif)
         if (hasReadSms) {
             viewModel.autoScanInboxOnForeground()
@@ -162,7 +163,7 @@ class MainActivity : FragmentActivity() {
         if (requestCode == SMS_PERMISSION_REQUEST_CODE) {
             val hasReceiveSms = ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
             val hasReadSms = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
-            viewModel.setSmsPermissionGranted(hasReceiveSms)
+            viewModel.setSmsPermissionGranted(hasReceiveSms && hasReadSms)
             viewModel.setNotificationPermissionGranted(com.example.sms.NotificationHelper.hasNotificationPermission(this))
             if (hasReadSms) {
                 viewModel.autoScanInboxOnForeground()
@@ -208,6 +209,22 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
     var showReviewCentre by remember { mutableStateOf(false) }
     var showDailyStatement by remember { mutableStateOf(false) }
     var showSpendingBreakdown by remember { mutableStateOf(false) }
+    var showSmsPermissionHelp by remember { mutableStateOf(false) }
+    var lastPermissionRequestUserTriggered by remember { mutableStateOf(false) }
+
+    fun openAppSettings() {
+        val intent = android.content.Intent(
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.fromParts("package", context.packageName, null)
+        ).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            viewModel.showMessage("Open phone Settings → Apps → ECHO MONEY → Permissions to allow SMS.")
+        }
+    }
 
     // Check & request SMS and Notification permissions
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -216,27 +233,31 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         val smsGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
         val readGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
         val notifGranted = com.example.sms.NotificationHelper.hasNotificationPermission(context)
-        viewModel.setSmsPermissionGranted(smsGranted)
+        viewModel.setSmsPermissionGranted(smsGranted && readGranted)
         viewModel.setNotificationPermissionGranted(notifGranted)
 
-        val smsNewlyGranted = results[Manifest.permission.RECEIVE_SMS] == true
+        val smsNewlyGranted = results[Manifest.permission.RECEIVE_SMS] == true ||
+            results[Manifest.permission.READ_SMS] == true
         val notifNewlyGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             results[Manifest.permission.POST_NOTIFICATIONS] == true
         } else {
             false
         }
 
-        if (smsNewlyGranted) {
+        if (smsGranted && readGranted && smsNewlyGranted) {
             viewModel.showMessage("SMS tracking enabled! Syncing your mobile money inbox...")
-            if (readGranted) {
-                viewModel.scanInboxSms(silentIfEmpty = true)
-            }
+            viewModel.scanInboxSms(silentIfEmpty = true)
         } else if (notifNewlyGranted) {
             com.example.sms.NotificationHelper.createNotificationChannel(context)
             viewModel.showMessage("Sound notifications enabled for new transactions.")
-        } else if (results.containsKey(Manifest.permission.RECEIVE_SMS) && !smsGranted) {
-            viewModel.showMessage("SMS access was not granted. You can enable it anytime in Settings.")
+        } else if ((results.containsKey(Manifest.permission.RECEIVE_SMS) || results.containsKey(Manifest.permission.READ_SMS)) && (!smsGranted || !readGranted)) {
+            if (lastPermissionRequestUserTriggered) {
+                showSmsPermissionHelp = true
+            } else {
+                viewModel.showMessage("SMS access was not granted. Tap Allow SMS for Android Restricted Settings help.")
+            }
         }
+        lastPermissionRequestUserTriggered = false
     }
 
     fun requestPermissions(silentIfAlreadyActive: Boolean = false) {
@@ -260,6 +281,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
             }
             return
         }
+        lastPermissionRequestUserTriggered = !silentIfAlreadyActive
         val permsArray = missing.toTypedArray()
         try {
             permissionLauncher.launch(permsArray)
@@ -271,7 +293,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                     SMS_PERMISSION_REQUEST_CODE
                 )
             } ?: run {
-                viewModel.showMessage("Could not open permission prompt. Please allow SMS & Notifications in phone Settings.")
+                showSmsPermissionHelp = true
             }
         }
     }
@@ -280,7 +302,7 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         val hasReceiveSms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
         val hasReadSms = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
         val hasNotif = com.example.sms.NotificationHelper.hasNotificationPermission(context)
-        viewModel.setSmsPermissionGranted(hasReceiveSms)
+        viewModel.setSmsPermissionGranted(hasReceiveSms && hasReadSms)
         viewModel.setNotificationPermissionGranted(hasNotif)
         if (hasReadSms) {
             viewModel.autoScanInboxOnForeground()
@@ -439,7 +461,10 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                         onResolveReview = { id, approved, cat -> viewModel.resolveReview(id, approved, cat) },
                         onResolveDiscrepancy = { id, notes -> viewModel.resolveDiscrepancy(id, notes) },
                         onSyncToReportedSms = { provider -> viewModel.syncToReportedSmsBalance(provider) },
-                        onApproveAllReviews = { viewModel.approveAllPendingReviews() }
+                        onApproveAllReviews = { viewModel.approveAllPendingReviews() },
+                        onConfirmUnexplainedCharge = { id, extraMinor, isLevy ->
+                            viewModel.confirmUnexplainedChargeAsFee(id, extraMinor, isLevy)
+                        }
                     )
                 }
             } else if (showDailyStatement) {
@@ -628,7 +653,10 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                                                 state = uiState,
                                                 onPeriodSelect = { viewModel.setPeriod(it) },
                                                 onOpenSpendingBreakdown = { showSpendingBreakdown = true },
-                                                onSelectTransaction = { selectedTransaction = it }
+                                                onSelectTransaction = { selectedTransaction = it },
+                                                onCostOfMoneyPeriodChange = { period, startMs, endMs ->
+                                                    viewModel.setCostOfMoneyPeriod(period, startMs, endMs)
+                                                }
                                             )
                                         }
                                     }
@@ -697,6 +725,13 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
                                         onExportCsv = { viewModel.exportCsv() },
                                         onExportJson = { viewModel.exportJson() },
                                         onImportJson = { viewModel.importJson(it) },
+                                        onImportStatementCsv = { csv, defaultProv, onDone ->
+                                            viewModel.importStatementCsv(csv, defaultProv, onDone)
+                                        },
+                                        onAddTariffRule = { prov, type, minZ, maxZ, feeZ, levyZ ->
+                                            viewModel.addTariffRule(prov, type, minZ, maxZ, feeZ, levyZ)
+                                        },
+                                        onDeleteTariffRule = { ruleId -> viewModel.deleteTariffRule(ruleId) },
                                         onToggleDashboardGated = { viewModel.setDashboardGated(it) },
                                         onClearAllData = {
                                             if (uiState.isBiometricConfigured) {
@@ -724,12 +759,20 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
 
         // Active Dialogs
         selectedTransaction?.let { txn ->
+            val freshTxn = uiState.transactions.firstOrNull { it.id == txn.id } ?: txn
+            val reconResult = uiState.walletSequenceAudits[freshTxn.provider.uppercase()]
+                ?.transactionResults
+                ?.firstOrNull { it.transactionId == freshTxn.id }
             TransactionDetailDialog(
-                transaction = txn,
+                transaction = freshTxn,
                 onDismiss = { selectedTransaction = null },
                 onToggleInternalTransfer = { id -> viewModel.toggleInternalTransfer(id) },
                 onDelete = { id -> viewModel.deleteTransaction(id) },
                 onReverseTransaction = { id, reason -> viewModel.reverseTransaction(id, reason) },
+                onConfirmUnexplainedCharge = { id, extraMinor, isLevy ->
+                    viewModel.confirmUnexplainedChargeAsFee(id, extraMinor, isLevy)
+                },
+                reconciliationResult = reconResult,
                 loadJournalLines = { id -> viewModel.getJournalLinesForTransaction(id) }
             )
         }
@@ -742,33 +785,48 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
         }
 
         reconcileProvider?.let { prov ->
-            val acc = uiState.accounts.find { it.provider.equals(prov, ignoreCase = true) }
+            val normalizedProv = prov.uppercase()
+            val acc = uiState.accounts.find { it.provider.equals(normalizedProv, ignoreCase = true) }
             val opening = acc?.openingBalance ?: 0.0
             val hasReportedSms = acc?.lastReportedBalanceMinor != null
-            val reported = when (prov) {
+            val reported = when (normalizedProv) {
                 "AIRTEL" -> uiState.metrics.airtelReportedBalance
-                else -> uiState.metrics.mtnReportedBalance
+                "MTN" -> uiState.metrics.mtnReportedBalance
+                "BANK" -> uiState.metrics.bankReportedBalance
+                "CARD" -> uiState.metrics.cardReportedBalance
+                else -> acc?.lastReportedBalance ?: 0.0
             }
-            val calculated = when (prov) {
+            val calculated = when (normalizedProv) {
                 "AIRTEL" -> uiState.metrics.airtelCalculatedBalance
-                else -> uiState.metrics.mtnCalculatedBalance
+                "MTN" -> uiState.metrics.mtnCalculatedBalance
+                "BANK" -> uiState.metrics.bankCalculatedBalance
+                "CARD" -> uiState.metrics.cardCalculatedBalance
+                else -> acc?.calculatedBalance ?: 0.0
             }
-            val integrity = when (prov) {
+            val integrity = when (normalizedProv) {
                 "AIRTEL" -> uiState.metrics.airtelIntegrity
-                else -> uiState.metrics.mtnIntegrity
+                "MTN" -> uiState.metrics.mtnIntegrity
+                "BANK" -> uiState.metrics.bankIntegrity
+                "CARD" -> uiState.metrics.cardIntegrity
+                else -> null
             }
+            val auditResult = uiState.walletSequenceAudits[normalizedProv]
             ReconcileDialog(
-                provider = prov,
+                provider = normalizedProv,
                 currentOpeningBalance = opening,
                 currentReported = reported,
                 currentCalculated = calculated,
                 hasReportedSmsBalance = hasReportedSms,
                 integrity = integrity,
+                auditResult = auditResult,
                 onDismiss = { reconcileProvider = null },
-                onSaveOpeningBalance = { bal -> viewModel.updateOpeningBalance(prov, bal) },
-                onReconcile = { bal -> viewModel.reconcileAccount(prov, bal) },
+                onSaveOpeningBalance = { bal -> viewModel.updateOpeningBalance(normalizedProv, bal) },
+                onReconcile = { bal -> viewModel.reconcileAccount(normalizedProv, bal) },
+                onReconcileWithReason = { bal, reason ->
+                    viewModel.reconcileAccount(normalizedProv, bal, reason)
+                },
                 onQuickSyncToSms = if (hasReportedSms) {
-                    { viewModel.syncToReportedSmsBalance(prov) }
+                    { viewModel.syncToReportedSmsBalance(normalizedProv) }
                 } else null
             )
         }
@@ -777,6 +835,13 @@ fun MainContent(viewModel: EchoMoneyViewModel) {
             SetPinDialog(
                 onDismiss = { showSetPin = false },
                 onSavePin = { pin -> viewModel.setPin(pin) }
+            )
+        }
+
+        if (showSmsPermissionHelp) {
+            SmsPermissionHelpDialog(
+                onDismiss = { showSmsPermissionHelp = false },
+                onOpenAppSettings = { openAppSettings() }
             )
         }
     }

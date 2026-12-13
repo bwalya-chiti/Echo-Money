@@ -29,4 +29,17 @@ object SmsParsingEngine {
             }
         }
     }
+
+    /**
+     * Extended parsing entrypoint that supports Bank and Debit/Credit Card SMS alerts in addition
+     * to Airtel Money and MTN MoMo, when Bank/Card ingestion or the SMS Lab is used.
+     */
+    fun parseIncludingBankAndCard(
+        sender: String?,
+        body: String,
+        fallbackTimestamp: Long? = null
+    ): ParsedTransaction? {
+        return parse(sender, body, fallbackTimestamp)
+            ?: BankAndCardSmsParser.parse(sender, body, fallbackTimestamp)
+    }
 }

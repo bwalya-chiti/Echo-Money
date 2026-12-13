@@ -70,6 +70,7 @@ import com.example.ui.theme.CashTeal
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
+import com.example.ui.theme.ElectricTurquoise
 import com.example.ui.theme.GlassBorderDefault
 import com.example.ui.theme.GlassBorderTop
 import com.example.ui.theme.MonoFontFamily
@@ -78,6 +79,7 @@ import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianGlassChip
 import com.example.ui.theme.ObsidianHeroGradient
 import com.example.ui.theme.ObsidianTrack
+import com.example.ui.theme.OceanAzure
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
 import com.example.ui.theme.RestrainedYellow
@@ -336,6 +338,39 @@ fun DashboardScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+
+                            if (state.metrics.hasBankActivity || state.metrics.hasCardActivity) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (state.metrics.hasBankActivity) {
+                                        ProviderGlassMiniCard(
+                                            provider = "Bank Account",
+                                            amount = state.metrics.bankCalculatedBalance,
+                                            reportedSmsBalance = if (state.metrics.hasBankReportedBalance) state.metrics.bankReportedBalance else null,
+                                            isMatched = !state.metrics.hasBankReportedBalance || state.metrics.bankReconciliationDiffMinor == 0L,
+                                            color = OceanAzure,
+                                            hideAmount = isBalancesHidden,
+                                            onClick = { onOpenReconcile("BANK") },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (state.metrics.hasCardActivity) {
+                                        ProviderGlassMiniCard(
+                                            provider = "Card Account",
+                                            amount = state.metrics.cardCalculatedBalance,
+                                            reportedSmsBalance = if (state.metrics.hasCardReportedBalance) state.metrics.cardReportedBalance else null,
+                                            isMatched = !state.metrics.hasCardReportedBalance || state.metrics.cardReconciliationDiffMinor == 0L,
+                                            color = ElectricTurquoise,
+                                            hideAmount = isBalancesHidden,
+                                            onClick = { onOpenReconcile("CARD") },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -420,19 +455,21 @@ fun DashboardScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (!isDiscrepancyOnly) {
+                                    text = if (state.metrics.hasReconciliationDiscrepancy && state.discrepancies.isNotEmpty()) {
+                                        "BALANCE DISCREPANCY DETECTED"
+                                    } else if (!isDiscrepancyOnly) {
                                         "$reviewCount item${if (reviewCount == 1) "" else "s"} need your attention"
                                     } else {
-                                        "Balance Doesn't Match SMS"
+                                        "BALANCE DISCREPANCY DETECTED"
                                     },
                                     color = SoftWhite,
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = if (!isDiscrepancyOnly) {
-                                        "Tap to check unclear SMS or balance differences"
+                                    text = if (state.metrics.hasReconciliationDiscrepancy) {
+                                        "Expected ledger differs from provider balance • Tap to review"
                                     } else {
-                                        "Your SMS balance differs from records • Tap to update"
+                                        "Tap to check unclear SMS or fee details"
                                     },
                                     color = MutedSilver,
                                     style = MaterialTheme.typography.bodySmall,

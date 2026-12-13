@@ -4,16 +4,23 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.EchoMoneyApplication
+import com.example.data.accounting.CostOfMoneyPeriodFilter
+import com.example.data.accounting.CostOfMoneySummary
 import com.example.data.accounting.DailyFinancialStatement
 import com.example.data.accounting.ReconciliationEngine
 import com.example.data.accounting.ReportingEngine
 import com.example.data.accounting.WalletIntegrityReport
+import com.example.data.accounting.WalletSequenceAuditResult
 import com.example.data.model.Account
+import com.example.data.model.BalanceAdjustment
 import com.example.data.model.Money
 import com.example.data.model.ReconciliationDiscrepancy
+import com.example.data.model.ReconciliationRecord
 import com.example.data.model.SmsLog
+import com.example.data.model.TariffRule
 import com.example.data.model.Transaction
 import com.example.data.repository.IngestionResult
+import com.example.data.repository.StatementCsvImportSummary
 import com.example.security.SecurityManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.Locale
 
 enum class FilterPeriod {
     TODAY, THIS_WEEK, THIS_MONTH, LAST_MONTH, ALL
@@ -40,6 +48,12 @@ data class FinancialMetrics(
     val mtnReportedBalance: Double = 0.0,
     val mtnCalculatedBalance: Double = 0.0,
     val mtnReconciliationDiff: Double = 0.0,
+    val bankReportedBalance: Double = 0.0,
+    val bankCalculatedBalance: Double = 0.0,
+    val bankReconciliationDiff: Double = 0.0,
+    val cardReportedBalance: Double = 0.0,
+    val cardCalculatedBalance: Double = 0.0,
+    val cardReconciliationDiff: Double = 0.0,
     val combinedBalanceMinor: Long = 0L,
     val airtelReportedBalanceMinor: Long = 0L,
     val airtelCalculatedBalanceMinor: Long = 0L,
@@ -47,12 +61,24 @@ data class FinancialMetrics(
     val mtnReportedBalanceMinor: Long = 0L,
     val mtnCalculatedBalanceMinor: Long = 0L,
     val mtnReconciliationDiffMinor: Long = 0L,
+    val bankReportedBalanceMinor: Long = 0L,
+    val bankCalculatedBalanceMinor: Long = 0L,
+    val bankReconciliationDiffMinor: Long = 0L,
+    val cardReportedBalanceMinor: Long = 0L,
+    val cardCalculatedBalanceMinor: Long = 0L,
+    val cardReconciliationDiffMinor: Long = 0L,
     val airtelIntegrity: WalletIntegrityReport? = null,
     val mtnIntegrity: WalletIntegrityReport? = null,
+    val bankIntegrity: WalletIntegrityReport? = null,
+    val cardIntegrity: WalletIntegrityReport? = null,
     val cashCalculatedBalance: Double = 0.0,
     val hasReconciliationDiscrepancy: Boolean = false,
     val hasAirtelReportedBalance: Boolean = false,
     val hasMtnReportedBalance: Boolean = false,
+    val hasBankReportedBalance: Boolean = false,
+    val hasCardReportedBalance: Boolean = false,
+    val hasBankActivity: Boolean = false,
+    val hasCardActivity: Boolean = false,
     val periodIncome: Double = 0.0,
     val periodExpenses: Double = 0.0,
     val periodWithdrawals: Double = 0.0,
@@ -68,12 +94,20 @@ data class UiState(
     val reviewItems: List<Transaction> = emptyList(),
     val discrepancies: List<ReconciliationDiscrepancy> = emptyList(),
     val auditEvents: List<com.example.data.model.AuditEvent> = emptyList(),
+    val tariffRules: List<TariffRule> = emptyList(),
+    val reconciliationRecords: List<ReconciliationRecord> = emptyList(),
+    val balanceAdjustments: List<BalanceAdjustment> = emptyList(),
+    val walletSequenceAudits: Map<String, WalletSequenceAuditResult> = emptyMap(),
     val systemDiagnostics: com.example.data.repository.SystemDiagnostics? = null,
     val dailyStatement: DailyFinancialStatement? = null,
+    val costOfMoneyPeriod: CostOfMoneyPeriodFilter = CostOfMoneyPeriodFilter.MONTH,
+    val costOfMoneyCustomStartMs: Long? = null,
+    val costOfMoneyCustomEndMs: Long? = null,
+    val costOfMoneySummary: CostOfMoneySummary = ReportingEngine.calculateCostOfMoney(emptyList()),
     val metrics: FinancialMetrics = FinancialMetrics(),
     val selectedPeriod: FilterPeriod = FilterPeriod.THIS_MONTH,
     val searchQuery: String = "",
-    val providerFilter: String = "ALL", // ALL, AIRTEL, MTN, CASH
+    val providerFilter: String = "ALL", // ALL, AIRTEL, MTN, BANK, CARD
     val typeFilter: String = "ALL", // ALL, INCOME, EXPENSE, INTERNAL, WITHDRAWAL
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val smsLogs: List<SmsLog> = emptyList(),
@@ -101,6 +135,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     val backupManager = com.example.backup.BackupManager(application)
 
     private val _selectedPeriod = MutableStateFlow(FilterPeriod.THIS_MONTH)
+    private val _costOfMoneyPeriod = MutableStateFlow(CostOfMoneyPeriodFilter.MONTH)
+    private val _costOfMoneyCustomRange = MutableStateFlow<Pair<Long?, Long?>>(null to null)
     private val _searchQuery = MutableStateFlow("")
     private val _providerFilter = MutableStateFlow("ALL")
     private val _typeFilter = MutableStateFlow("ALL")
@@ -140,7 +176,10 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             repository.smsLogsFlow,
             repository.reviewNeededFlow,
             repository.discrepanciesFlow,
-            repository.auditEventsFlow
+            repository.auditEventsFlow,
+            repository.tariffRulesFlow,
+            repository.reconciliationRecordsFlow,
+            repository.balanceAdjustmentsFlow
         ) { args: Array<Any?> ->
             @Suppress("UNCHECKED_CAST")
             StatePackA(
@@ -149,7 +188,10 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                 args[2] as List<SmsLog>,
                 args[3] as List<Transaction>,
                 args[4] as List<ReconciliationDiscrepancy>,
-                args[5] as List<com.example.data.model.AuditEvent>
+                args[5] as List<com.example.data.model.AuditEvent>,
+                args[6] as List<TariffRule>,
+                args[7] as List<ReconciliationRecord>,
+                args[8] as List<BalanceAdjustment>
             )
         },
         combine<Any?, StatePackB>(
@@ -161,8 +203,11 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             _isSmsPermissionGranted,
             _isNotificationPermissionGranted,
             _isSoundNotificationsEnabled,
-            _isHandsFreeProcessingEnabled
+            _isHandsFreeProcessingEnabled,
+            _costOfMoneyPeriod,
+            _costOfMoneyCustomRange
         ) { args: Array<Any?> ->
+            @Suppress("UNCHECKED_CAST")
             StatePackB(
                 args[0] as FilterPeriod,
                 args[1] as String,
@@ -172,7 +217,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                 args[5] as Boolean,
                 args[6] as Boolean,
                 args[7] as Boolean,
-                args[8] as Boolean
+                args[8] as Boolean,
+                args[9] as CostOfMoneyPeriodFilter,
+                args[10] as Pair<Long?, Long?>
             )
         },
         combine<Any?, StatePackC>(
@@ -256,8 +303,26 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        // Compute metrics
+        // Compute metrics & per-wallet sequence audits
         val metrics = calculateMetrics(accounts, transactions, startTime, endTime, period)
+        val sequenceAudits = listOf("AIRTEL", "MTN", "BANK", "CARD").associateWith { prov ->
+            val acc = accounts.find { it.provider.equals(prov, ignoreCase = true) }
+            ReconciliationEngine.reconcileWalletSequence(
+                provider = prov,
+                openingBalanceMinor = acc?.openingBalanceMinor ?: 0L,
+                lastReportedBalanceMinor = acc?.lastReportedBalanceMinor,
+                lastBalanceUpdate = acc?.lastBalanceUpdate,
+                transactions = transactions,
+                tariffRules = packA.tariffRules,
+                adjustments = packA.balanceAdjustments
+            )
+        }
+        val costOfMoneySummary = ReportingEngine.calculateCostOfMoney(
+            transactions = transactions,
+            period = packB.costPeriod,
+            customStartMs = packB.costCustomRange.first,
+            customEndMs = packB.costCustomRange.second
+        )
 
         UiState(
             accounts = accounts,
@@ -266,8 +331,16 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             reviewItems = packA.reviews,
             discrepancies = packA.discrepancies,
             auditEvents = packA.auditEvents,
+            tariffRules = packA.tariffRules,
+            reconciliationRecords = packA.reconciliationRecords,
+            balanceAdjustments = packA.balanceAdjustments,
+            walletSequenceAudits = sequenceAudits,
             systemDiagnostics = packC.diagnostics,
             dailyStatement = packC.dailyStatement,
+            costOfMoneyPeriod = packB.costPeriod,
+            costOfMoneyCustomStartMs = packB.costCustomRange.first,
+            costOfMoneyCustomEndMs = packB.costCustomRange.second,
+            costOfMoneySummary = costOfMoneySummary,
             metrics = metrics,
             selectedPeriod = period,
             searchQuery = search,
@@ -303,7 +376,10 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         val smsLogs: List<SmsLog>,
         val reviews: List<Transaction>,
         val discrepancies: List<ReconciliationDiscrepancy>,
-        val auditEvents: List<com.example.data.model.AuditEvent>
+        val auditEvents: List<com.example.data.model.AuditEvent>,
+        val tariffRules: List<TariffRule>,
+        val reconciliationRecords: List<ReconciliationRecord>,
+        val balanceAdjustments: List<BalanceAdjustment>
     )
 
     private data class StatePackB(
@@ -315,7 +391,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         val smsGranted: Boolean,
         val notifGranted: Boolean,
         val soundEnabled: Boolean,
-        val handsFreeEnabled: Boolean
+        val handsFreeEnabled: Boolean,
+        val costPeriod: CostOfMoneyPeriodFilter,
+        val costCustomRange: Pair<Long?, Long?>
     )
 
     private data class StatePackC(
@@ -387,6 +465,8 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
     ): FinancialMetrics {
         val airtelAcc = accounts.find { it.provider.equals("AIRTEL", ignoreCase = true) }
         val mtnAcc = accounts.find { it.provider.equals("MTN", ignoreCase = true) }
+        val bankAcc = accounts.find { it.provider.equals("BANK", ignoreCase = true) }
+        val cardAcc = accounts.find { it.provider.equals("CARD", ignoreCase = true) }
 
         val airtelIntegrity = ReconciliationEngine.analyzeWalletIntegrity(
             provider = "AIRTEL",
@@ -400,9 +480,26 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             lastReportedBalanceMinor = mtnAcc?.lastReportedBalanceMinor,
             transactions = transactions
         )
+        val bankIntegrity = ReconciliationEngine.analyzeWalletIntegrity(
+            provider = "BANK",
+            openingBalanceMinor = bankAcc?.openingBalanceMinor ?: 0L,
+            lastReportedBalanceMinor = bankAcc?.lastReportedBalanceMinor,
+            transactions = transactions
+        )
+        val cardIntegrity = ReconciliationEngine.analyzeWalletIntegrity(
+            provider = "CARD",
+            openingBalanceMinor = cardAcc?.openingBalanceMinor ?: 0L,
+            lastReportedBalanceMinor = cardAcc?.lastReportedBalanceMinor,
+            transactions = transactions
+        )
 
         val airtelCalcMinor = airtelIntegrity.calculatedBalanceMinor
         val mtnCalcMinor = mtnIntegrity.calculatedBalanceMinor
+        val bankCalcMinor = bankIntegrity.calculatedBalanceMinor
+        val cardCalcMinor = cardIntegrity.calculatedBalanceMinor
+
+        val hasBankActivity = bankAcc != null || transactions.any { it.provider.equals("BANK", ignoreCase = true) }
+        val hasCardActivity = cardAcc != null || transactions.any { it.provider.equals("CARD", ignoreCase = true) }
 
         var pGrossIncomeMinor = 0L
         var pGrossExpensesMinor = 0L
@@ -415,7 +512,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         var pFeesMinor = 0L
 
         for (t in transactions) {
-            val isPosted = (t.status == "SUCCESSFUL" || t.status == "REVERSED") && t.amountMinor > 0L
+            val isPosted = (t.status == "SUCCESSFUL" || t.status == "REVERSED") &&
+                t.reconciliationStatus != com.example.data.model.ReconciliationStatus.DUPLICATE &&
+                (t.amountMinor > 0L || t.totalChargesMinor > 0L)
             if (!isPosted) continue
 
             val isCredit = t.direction == "CREDIT"
@@ -423,7 +522,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
             val inPeriod = if (period == FilterPeriod.ALL) true else t.transactionDate in startTime..endTime
             if (inPeriod) {
-                pFeesMinor += t.feeMinor
+                pFeesMinor += t.totalChargesMinor
                 if (t.isInternalTransfer) {
                     pInternalTransfersMinor += t.amountMinor
                 } else {
@@ -437,6 +536,9 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         "LOAN_DISBURSEMENT" -> pLoanProceedsMinor += t.amountMinor
                         "LOAN_REPAYMENT" -> pLoanRepaymentsMinor += t.amountMinor
+                        "FEE" -> {
+                            pFeesMinor += t.amountMinor
+                        }
                         "REVERSAL", "REFUND" -> {
                             if (t.direction == "DEBIT") {
                                 pDebitReversalsMinor += t.amountMinor
@@ -463,13 +565,23 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
         val hasAirtelReported = airtelAcc?.lastReportedBalanceMinor != null
         val hasMtnReported = mtnAcc?.lastReportedBalanceMinor != null
+        val hasBankReported = bankAcc?.lastReportedBalanceMinor != null
+        val hasCardReported = cardAcc?.lastReportedBalanceMinor != null
         val airtelReportedMinor = airtelAcc?.lastReportedBalanceMinor ?: airtelCalcMinor
         val mtnReportedMinor = mtnAcc?.lastReportedBalanceMinor ?: mtnCalcMinor
+        val bankReportedMinor = bankAcc?.lastReportedBalanceMinor ?: bankCalcMinor
+        val cardReportedMinor = cardAcc?.lastReportedBalanceMinor ?: cardCalcMinor
         val airtelDiffMinor = airtelIntegrity.discrepancyMinor
         val mtnDiffMinor = mtnIntegrity.discrepancyMinor
+        val bankDiffMinor = bankIntegrity.discrepancyMinor
+        val cardDiffMinor = cardIntegrity.discrepancyMinor
         val hasDiscrepancy = (hasAirtelReported && airtelDiffMinor != 0L) ||
-            (hasMtnReported && mtnDiffMinor != 0L)
-        val combinedMinor = airtelCalcMinor + mtnCalcMinor
+            (hasMtnReported && mtnDiffMinor != 0L) ||
+            (hasBankReported && bankDiffMinor != 0L) ||
+            (hasCardReported && cardDiffMinor != 0L)
+        val combinedMinor = airtelCalcMinor + mtnCalcMinor +
+            (if (hasBankActivity) bankCalcMinor else 0L) +
+            (if (hasCardActivity) cardCalcMinor else 0L)
 
         return FinancialMetrics(
             combinedBalance = Money.toZmw(combinedMinor),
@@ -479,6 +591,12 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             mtnReportedBalance = Money.toZmw(mtnReportedMinor),
             mtnCalculatedBalance = Money.toZmw(mtnCalcMinor),
             mtnReconciliationDiff = Money.toZmw(mtnDiffMinor),
+            bankReportedBalance = Money.toZmw(bankReportedMinor),
+            bankCalculatedBalance = Money.toZmw(bankCalcMinor),
+            bankReconciliationDiff = Money.toZmw(bankDiffMinor),
+            cardReportedBalance = Money.toZmw(cardReportedMinor),
+            cardCalculatedBalance = Money.toZmw(cardCalcMinor),
+            cardReconciliationDiff = Money.toZmw(cardDiffMinor),
             combinedBalanceMinor = combinedMinor,
             airtelReportedBalanceMinor = airtelReportedMinor,
             airtelCalculatedBalanceMinor = airtelCalcMinor,
@@ -486,12 +604,24 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             mtnReportedBalanceMinor = mtnReportedMinor,
             mtnCalculatedBalanceMinor = mtnCalcMinor,
             mtnReconciliationDiffMinor = mtnDiffMinor,
+            bankReportedBalanceMinor = bankReportedMinor,
+            bankCalculatedBalanceMinor = bankCalcMinor,
+            bankReconciliationDiffMinor = bankDiffMinor,
+            cardReportedBalanceMinor = cardReportedMinor,
+            cardCalculatedBalanceMinor = cardCalcMinor,
+            cardReconciliationDiffMinor = cardDiffMinor,
             airtelIntegrity = airtelIntegrity,
             mtnIntegrity = mtnIntegrity,
+            bankIntegrity = bankIntegrity,
+            cardIntegrity = cardIntegrity,
             cashCalculatedBalance = 0.0,
             hasReconciliationDiscrepancy = hasDiscrepancy,
             hasAirtelReportedBalance = hasAirtelReported,
             hasMtnReportedBalance = hasMtnReported,
+            hasBankReportedBalance = hasBankReported,
+            hasCardReportedBalance = hasCardReported,
+            hasBankActivity = hasBankActivity,
+            hasCardActivity = hasCardActivity,
             periodIncome = Money.toZmw(pIncomeMinor),
             periodExpenses = Money.toZmw(pExpensesMinor),
             periodWithdrawals = Money.toZmw(pWithdrawalsMinor),
@@ -503,6 +633,17 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setPeriod(period: FilterPeriod) {
         _selectedPeriod.value = period
+    }
+
+    fun setCostOfMoneyPeriod(
+        period: CostOfMoneyPeriodFilter,
+        customStartMs: Long? = _costOfMoneyCustomRange.value.first,
+        customEndMs: Long? = _costOfMoneyCustomRange.value.second
+    ) {
+        _costOfMoneyPeriod.value = period
+        if (period == CostOfMoneyPeriodFilter.CUSTOM) {
+            _costOfMoneyCustomRange.value = customStartMs to customEndMs
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -636,12 +777,74 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun reconcileAccount(provider: String, targetBalance: Double) {
+    fun reconcileAccount(provider: String, targetBalance: Double, reason: String = "Manual wallet reconciliation to confirmed balance") {
         viewModelScope.launch {
-            repository.reconcileAccount(provider, targetBalance)
+            repository.reconcileAccountMinor(provider, Money.fromZmw(targetBalance), reason)
             showMessage("$provider balance updated to match ${Money.format(Money.fromZmw(targetBalance))}")
             refreshDailyStatement()
             refreshSystemDiagnostics()
+        }
+    }
+
+    fun confirmUnexplainedChargeAsFee(
+        transactionId: Long,
+        additionalChargeMinor: Long,
+        treatAsLevy: Boolean = false
+    ) {
+        viewModelScope.launch {
+            repository.confirmUnexplainedChargeAsFee(transactionId, additionalChargeMinor, treatAsLevy)
+            showMessage(
+                "Recorded ${Money.format(additionalChargeMinor)} ${if (treatAsLevy) "government levy" else "transaction fee"} and re-verified wallet"
+            )
+            refreshDailyStatement()
+            refreshSystemDiagnostics()
+        }
+    }
+
+    fun addTariffRule(
+        provider: String,
+        transactionType: String,
+        minZmw: Double,
+        maxZmw: Double,
+        feeZmw: Double,
+        levyZmw: Double = 0.0
+    ) {
+        viewModelScope.launch {
+            val rule = TariffRule(
+                provider = provider.uppercase(Locale.ENGLISH).trim(),
+                transactionType = transactionType.uppercase(Locale.ENGLISH).trim(),
+                minimumAmountMinor = Money.fromZmw(minZmw),
+                maximumAmountMinor = if (maxZmw <= 0.0) Long.MAX_VALUE else Money.fromZmw(maxZmw),
+                feeMinor = Money.fromZmw(feeZmw),
+                levyMinor = Money.fromZmw(levyZmw),
+                source = "USER_DEFINED",
+                isActive = true
+            )
+            repository.addTariffRule(rule)
+            showMessage("Saved ${rule.provider} tariff rule (${Money.format(rule.totalRuleChargeMinor)})")
+        }
+    }
+
+    fun deleteTariffRule(ruleId: Long) {
+        viewModelScope.launch {
+            repository.deleteTariffRule(ruleId)
+            showMessage("Tariff rule removed")
+        }
+    }
+
+    fun importStatementCsv(
+        csvContent: String,
+        defaultProvider: String = "BANK",
+        onResult: (StatementCsvImportSummary) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val summary = repository.importStatementCsv(csvContent, defaultProvider)
+            showMessage(
+                "Statement imported: ${summary.importedCount} saved, ${summary.duplicateCount} duplicates, ${summary.skippedRows} skipped"
+            )
+            refreshDailyStatement()
+            refreshSystemDiagnostics()
+            onResult(summary)
         }
     }
 
@@ -743,7 +946,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun simulateSmsIngestion(sender: String, body: String, onResult: (String) -> Unit = {}) {
         viewModelScope.launch {
-            when (val res = repository.processIncomingSms(sender, body)) {
+            when (val res = repository.processIncomingSms(sender, body, includeBankAndCard = true)) {
                 is IngestionResult.Success -> {
                     val msg = "Saved ${res.transaction.provider} transaction: ZMW ${"%.2f".format(res.transaction.amount)}" +
                         if (res.isInternalTransfer) " (Wallet transfer)" else ""
@@ -790,7 +993,7 @@ class EchoMoneyViewModel(application: Application) : AndroidViewModel(applicatio
             var successCount = 0
             var duplicateCount = 0
             for (fixture in MASTER_TEST_FIXTURES) {
-                when (repository.processIncomingSms(fixture.sender, fixture.body)) {
+                when (repository.processIncomingSms(fixture.sender, fixture.body, includeBankAndCard = true)) {
                     is IngestionResult.Success, is IngestionResult.ReviewNeeded, is IngestionResult.Merged, is IngestionResult.BalanceUpdated -> successCount++
                     is IngestionResult.Duplicate -> duplicateCount++
                     is IngestionResult.Failed -> {}

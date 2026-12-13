@@ -66,13 +66,22 @@ object SmsInboxScanner {
                     val timestamp = if (dateIdx >= 0) c.getLong(dateIdx) else System.currentTimeMillis()
                     if (body.isNullOrBlank()) continue
 
-                    val looksRelevant = SmsProviderDetector.detectProvider(sender, body) != "UNKNOWN" ||
-                        SmsMessageClassifier.hasMobileMoneyEvidence(sender, body)
-                    if (!looksRelevant) continue
-                    if (SmsMessageClassifier.isNonTransactionalMessage(sender, body)) continue
+                    val isMoMoRelevant = (SmsProviderDetector.detectProvider(sender, body) != "UNKNOWN" ||
+                        SmsMessageClassifier.hasMobileMoneyEvidence(sender, body)) &&
+                        !SmsMessageClassifier.isNonTransactionalMessage(sender, body)
+                    val isBankCardRelevant = com.example.parser.BankAndCardSmsParser.isBankOrCardAlert(sender, body)
+                    if (!isMoMoRelevant && !isBankCardRelevant) continue
 
                     scanned++
-                    when (repository.processIncomingSms(sender, body, timestamp, handsFreeAutoPost = handsFree)) {
+                    when (
+                        repository.processIncomingSms(
+                            sender = sender,
+                            body = body,
+                            fallbackTimestamp = timestamp,
+                            handsFreeAutoPost = handsFree,
+                            includeBankAndCard = true
+                        )
+                    ) {
                         is IngestionResult.Success,
                         is IngestionResult.Merged,
                         is IngestionResult.ReviewNeeded -> imported++

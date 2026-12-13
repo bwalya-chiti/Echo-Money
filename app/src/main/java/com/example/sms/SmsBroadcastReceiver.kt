@@ -29,8 +29,6 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         val bodyText = fullBody.toString()
         if (bodyText.isBlank()) return
 
-        Log.d("SmsReceiver", "Received SMS from: $sender: $bodyText")
-
         val pendingResult = goAsync()
         val app = context.applicationContext as? EchoMoneyApplication
         val repository = app?.repository ?: com.example.data.repository.TransactionRepository(
@@ -41,7 +39,12 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val result = repository.processIncomingSms(sender, bodyText, handsFreeAutoPost = handsFree)
+                val result = repository.processIncomingSms(
+                    sender = sender,
+                    body = bodyText,
+                    handsFreeAutoPost = handsFree,
+                    includeBankAndCard = true
+                )
                 when (result) {
                     is IngestionResult.Success -> {
                         val t = result.transaction
@@ -68,20 +71,20 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                         )
                     }
                     is IngestionResult.Merged -> {
-                        Log.d("SmsReceiver", "Merged duplicate SMS: ${result.reason}")
+                        Log.d("SmsReceiver", "Merged companion SMS record")
                     }
                     is IngestionResult.BalanceUpdated -> {
-                        Log.d("SmsReceiver", "Balance updated for ${result.provider}: ${result.newBalance}")
+                        Log.d("SmsReceiver", "Balance updated for ${result.provider}")
                     }
                     is IngestionResult.Duplicate -> {
-                        Log.d("SmsReceiver", "Duplicate SMS ignored: ${result.reason}")
+                        Log.d("SmsReceiver", "Duplicate SMS ignored")
                     }
                     is IngestionResult.Failed -> {
-                        Log.d("SmsReceiver", "SMS parsing failed: ${result.error}")
+                        Log.d("SmsReceiver", "Non-transactional or unsupported SMS ignored")
                     }
                 }
             } catch (e: Exception) {
-                Log.e("SmsReceiver", "Error processing SMS", e)
+                Log.e("SmsReceiver", "Error processing SMS: ${e.javaClass.simpleName}")
             } finally {
                 pendingResult.finish()
             }

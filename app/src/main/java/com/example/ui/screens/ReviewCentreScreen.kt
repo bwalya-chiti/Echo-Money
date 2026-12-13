@@ -51,13 +51,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.accounting.WalletIntegrityReport
+import com.example.data.accounting.WalletSequenceAuditResult
 import com.example.data.model.Money
 import com.example.data.model.ReconciliationDiscrepancy
+import com.example.data.model.ReconciliationStatus
 import com.example.data.model.Transaction
 import com.example.ui.components.AtmosphericGlassBackground
 import com.example.ui.components.EmptyStateGlassCard
 import com.example.ui.components.GlassBox
 import com.example.ui.components.ProviderBadge
+import com.example.ui.components.ReconciliationStatusBadge
 import com.example.ui.components.ScreenHeader
 import com.example.ui.dialogs.customTextFieldColors
 import com.example.ui.theme.DisplayFontFamily
@@ -84,12 +87,25 @@ fun ReviewCentreScreen(
     onResolveDiscrepancy: (Long, String) -> Unit,
     onSyncToReportedSms: (String) -> Unit = {},
     onApproveAllReviews: () -> Unit = {},
+    onConfirmUnexplainedCharge: (Long, Long, Boolean) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val unresolvedChargeTxns = remember(uiState.transactions, uiState.reviewItems) {
+        val reviewIds = uiState.reviewItems.map { it.id }.toSet()
+        uiState.transactions.filter {
+            it.reconciliationStatus == ReconciliationStatus.UNRESOLVED &&
+                it.id !in reviewIds
+        }
+    }
+    var selectedTab by remember {
+        mutableIntStateOf(
+            if (uiState.discrepancies.isNotEmpty() && uiState.reviewItems.isEmpty() && unresolvedChargeTxns.isEmpty()) 1 else 0
+        )
+    }
+    val totalConfirmCount = uiState.reviewItems.size + unresolvedChargeTxns.size
     val tabs = listOf(
-        "To Confirm (${uiState.reviewItems.size})",
+        "To Confirm ($totalConfirmCount)",
         "Balance Issues (${uiState.discrepancies.size})"
     )
 
@@ -145,11 +161,11 @@ fun ReviewCentreScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             if (selectedTab == 0) {
-                if (uiState.reviewItems.isEmpty()) {
+                if (uiState.reviewItems.isEmpty() && unresolvedChargeTxns.isEmpty()) {
                     EmptyStateGlassCard(
                         icon = Icons.Default.Check,
                         title = "Everything Looks Good",
-                        description = "No transactions need checking right now. All messages were read clearly."
+                        description = "No transactions or unexplained fees need checking right now."
                     )
                 } else {
                     if (uiState.reviewItems.size > 1) {
@@ -179,11 +195,29 @@ fun ReviewCentreScreen(
                             .fillMaxSize()
                             .testTag("pending_reviews_list")
                     ) {
-                        items(uiState.reviewItems, key = { it.id }) { item ->
+                        items(uiState.reviewItems, key = { "rev_${it.id}" }) { item ->
                             ReviewItemCard(
                                 transaction = item,
                                 onApprove = { onResolveReview(item.id, true, null) },
                                 onReject = { onResolveReview(item.id, false, null) }
+                            )
+                        }
+                        items(unresolvedChargeTxns, key = { "unres_${it.id}" }) { item ->
+                            val auditRes = uiState.walletSequenceAudits[item.provider.uppercase(Locale.ENGLISH)]
+                                ?.transactionResults
+                                ?.firstOrNull { it.transactionId == item.id }
+                            val prevBal = auditRes?.previousBalanceMinor ?: item.previousBalanceMinor
+                            val newBal = auditRes?.confirmedNewBalanceMinor ?: item.balanceAfterMinor
+                            val extraMinor = if (item.direction == "DEBIT" && prevBal != null && newBal != null) {
+                                ((prevBal - newBal) - item.amountMinor - item.totalChargesMinor).coerceAtLeast(0L)
+                            } else 0L
+                            UnresolvedTransactionCard(
+                                transaction = item,
+                                extraChargeMinor = extraMinor,
+                                explanation = auditRes?.explanation ?: item.reviewReason ?: "Balance delta requires verification.",
+                                onConfirmAsFee = { onConfirmUnexplainedCharge(item.id, extraMinor, false) },
+                                onConfirmAsLevy = { onConfirmUnexplainedCharge(item.id, extraMinor, true) },
+                                onSyncWallet = { onSyncToReportedSms(item.provider) }
                             )
                         }
                     }
@@ -193,7 +227,7 @@ fun ReviewCentreScreen(
                     EmptyStateGlassCard(
                         icon = Icons.Default.Check,
                         title = "All Balances Match",
-                        description = "No balance issues found. Your wallet balances match your SMS statements."
+                        description = "No balance discrepancies detected. Your calculated balances match confirmed balances."
                     )
                 } else {
                     LazyColumn(
@@ -204,19 +238,120 @@ fun ReviewCentreScreen(
                             .testTag("discrepancies_list")
                     ) {
                         items(uiState.discrepancies, key = { it.id }) { discrepancy ->
-                            val integrity = when (discrepancy.provider.uppercase(Locale.ENGLISH)) {
+                            val provKey = discrepancy.provider.uppercase(Locale.ENGLISH)
+                            val integrity = when (provKey) {
                                 "AIRTEL" -> uiState.metrics.airtelIntegrity
                                 "MTN" -> uiState.metrics.mtnIntegrity
+                                "BANK" -> uiState.metrics.bankIntegrity
+                                "CARD" -> uiState.metrics.cardIntegrity
                                 else -> null
                             }
+                            val auditResult = uiState.walletSequenceAudits[provKey]
                             DiscrepancyCard(
                                 discrepancy = discrepancy,
                                 integrity = integrity,
+                                auditResult = auditResult,
                                 onSyncToSms = { onSyncToReportedSms(discrepancy.provider) },
                                 onResolve = { notes -> onResolveDiscrepancy(discrepancy.id, notes) }
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnresolvedTransactionCard(
+    transaction: Transaction,
+    extraChargeMinor: Long,
+    explanation: String,
+    onConfirmAsFee: () -> Unit,
+    onConfirmAsLevy: () -> Unit,
+    onSyncWallet: () -> Unit
+) {
+    val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.ENGLISH)
+    GlassBox(
+        shape = RoundedCornerShape(18.dp),
+        borderBrush = Brush.verticalGradient(listOf(RestrainedRed.copy(alpha = 0.5f), GlassBorderDefault)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("unresolved_txn_${transaction.id}")
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProviderBadge(provider = transaction.provider)
+                    ReconciliationStatusBadge(status = ReconciliationStatus.UNRESOLVED)
+                }
+                Text(
+                    text = Money.formatSigned(transaction.amountMinor, transaction.direction),
+                    color = RestrainedRed,
+                    fontFamily = MonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = explanation,
+                color = SoftWhite,
+                style = MaterialTheme.typography.bodySmall,
+                lineHeight = 16.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "${sdf.format(Date(transaction.transactionDate))} • Ref: ${transaction.transactionReference ?: "None"}",
+                color = SubtleGrey,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            if (extraChargeMinor > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onConfirmAsFee,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("confirm_unresolved_fee_${transaction.id}")
+                    ) {
+                        Text("Confirm ${Money.formatShort(extraChargeMinor)} as Fee", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onConfirmAsLevy,
+                        border = BorderStroke(1.dp, RestrainedYellow.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RestrainedYellow),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("confirm_unresolved_levy_${transaction.id}")
+                    ) {
+                        Text("As Levy", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onSyncWallet,
+                    border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricIndigoLight),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Sync ${transaction.provider} Wallet", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -348,6 +483,7 @@ fun ReviewItemCard(
 fun DiscrepancyCard(
     discrepancy: ReconciliationDiscrepancy,
     integrity: WalletIntegrityReport? = null,
+    auditResult: WalletSequenceAuditResult? = null,
     onSyncToSms: () -> Unit = {},
     onResolve: (String) -> Unit
 ) {
@@ -357,9 +493,9 @@ fun DiscrepancyCard(
     var notes by remember { mutableStateOf("Marked as resolved") }
 
     val diffLabel = if (discrepancy.discrepancyMinor >= 0L) {
-        "Diff: +${Money.formatShort(discrepancy.discrepancyMinor)}"
+        "+${Money.format(discrepancy.discrepancyMinor)}"
     } else {
-        "Diff: -${Money.formatShort(-discrepancy.discrepancyMinor)}"
+        "-${Money.format(-discrepancy.discrepancyMinor)}"
     }
 
     GlassBox(
@@ -370,7 +506,10 @@ fun DiscrepancyCard(
             .testTag("discrepancy_item_${discrepancy.id}")
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Icon(
                     imageVector = Icons.Default.ErrorOutline,
                     contentDescription = null,
@@ -378,12 +517,24 @@ fun DiscrepancyCard(
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "${discrepancy.provider} Balance Mismatch",
-                    color = SoftWhite,
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "BALANCE DISCREPANCY DETECTED",
+                        color = RestrainedRed,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.6.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProviderBadge(provider = discrepancy.provider)
+                        ReconciliationStatusBadge(status = "DISCREPANCY")
+                    }
+                }
                 Text(
                     text = diffLabel,
                     color = RestrainedRed,
@@ -397,17 +548,7 @@ fun DiscrepancyCard(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
-                    Text("Latest SMS Balance", color = SubtleGrey, fontSize = 11.sp)
-                    Text(
-                        Money.format(discrepancy.reportedBalanceMinor),
-                        color = RestrainedGreen,
-                        fontFamily = MonoFontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text("Calculated Balance", color = SubtleGrey, fontSize = 11.sp)
+                    Text("Expected Balance", color = SubtleGrey, fontSize = 11.sp)
                     Text(
                         Money.format(discrepancy.calculatedBalanceMinor),
                         color = if (discrepancy.calculatedBalanceMinor < 0L) RestrainedYellow else SoftWhite,
@@ -416,55 +557,73 @@ fun DiscrepancyCard(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Provider Balance", color = SubtleGrey, fontSize = 11.sp)
+                    Text(
+                        Money.format(discrepancy.reportedBalanceMinor),
+                        color = RestrainedGreen,
+                        fontFamily = MonoFontFamily,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "$dateStr${if (discrepancy.transactionReference != null) " • Ref: ${discrepancy.transactionReference}" else ""}",
+                text = "Difference: $diffLabel • Status: Needs Review • $dateStr${if (discrepancy.transactionReference != null) " • Ref: ${discrepancy.transactionReference}" else ""}",
                 color = SubtleGrey,
                 fontSize = 11.sp
             )
 
-            if (integrity != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val isChainClean = !integrity.hasChainGaps
-                val noteColor = if (isChainClean) ElectricIndigoLight else RestrainedYellow
-                val diagnosticText = when {
-                    integrity.hasChainGaps -> {
-                        val gapCount = integrity.chainBreaks.size
-                        val firstGap = integrity.chainBreaks.first()
-                        "$gapCount missing or unrecorded SMS gap${if (gapCount == 1) "" else "s"} detected (e.g. ${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "recent txn"}). Sync below to match your live SMS balance."
-                    }
-                    integrity.impliedOpeningFromLatestSmsMinor != null -> {
-                        "All ${integrity.postedTransactionCount} recorded SMS match sequentially. Your starting balance before the oldest SMS was ${Money.format(integrity.impliedOpeningFromLatestSmsMinor)}."
-                    }
-                    else -> null
+            val candidateExplanations = auditResult?.candidateExplanations.orEmpty()
+            val diagnosticText = when {
+                !discrepancy.explanation.isNullOrBlank() -> discrepancy.explanation
+                candidateExplanations.isNotEmpty() -> candidateExplanations.joinToString("\n• ", prefix = "• ")
+                integrity?.hasChainGaps == true -> {
+                    val gapCount = integrity.chainBreaks.size
+                    val firstGap = integrity.chainBreaks.first()
+                    "$gapCount missing or unrecorded SMS gap${if (gapCount == 1) "" else "s"} detected (e.g. ${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "recent txn"})."
                 }
-                if (diagnosticText != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(noteColor.copy(alpha = 0.12f))
-                            .border(1.dp, noteColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = noteColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = diagnosticText,
-                            color = SoftWhite,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        )
-                    }
+                integrity?.impliedOpeningFromLatestSmsMinor != null -> {
+                    "All ${integrity.postedTransactionCount} recorded SMS match sequentially. Your starting balance before the oldest SMS was ${Money.format(integrity.impliedOpeningFromLatestSmsMinor)}."
+                }
+                else -> null
+            }
+            if (diagnosticText != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val isChainClean = integrity?.hasChainGaps != true && discrepancy.suspectedCause == null
+                val noteColor = if (isChainClean) ElectricIndigoLight else RestrainedYellow
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(noteColor.copy(alpha = 0.12f))
+                        .border(1.dp, noteColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = noteColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = buildString {
+                            discrepancy.suspectedCause?.let { cause ->
+                                append("Suspected cause: ")
+                                append(cause.replace('_', ' ').lowercase(Locale.ENGLISH).replaceFirstChar { c -> c.uppercase() })
+                                append("\n")
+                            }
+                            append(diagnosticText)
+                        },
+                        color = SoftWhite,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
                 }
             }
 
@@ -509,7 +668,7 @@ fun DiscrepancyCard(
                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Sync Balance to SMS (${Money.formatShort(discrepancy.reportedBalanceMinor)})",
+                        text = "Sync Balance to Provider (${Money.formatShort(discrepancy.reportedBalanceMinor)})",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )

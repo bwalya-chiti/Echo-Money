@@ -283,19 +283,105 @@ object SmsMessageClassifier {
         return candidates.maxWithOrNull(compareBy<BalanceCandidate> { it.priority }.thenBy { it.position })?.minor
     }
 
-    fun extractOptionalFeeMinor(normalized: String): Long {
+    data class ChargeBreakdown(
+        val feeMinor: Long = 0L,
+        val levyMinor: Long = 0L,
+        val interestMinor: Long = 0L,
+        val penaltyMinor: Long = 0L,
+        val otherChargesMinor: Long = 0L
+    ) {
+        val totalChargesMinor: Long
+            get() = feeMinor + levyMinor + interestMinor + penaltyMinor + otherChargesMinor
+    }
+
+    fun extractPreviousBalanceMinor(normalized: String): Long? {
+        val prevPrefix =
+            "(?:Your\\s+)?(?:Previous|Prev\\.?|Prior|Old|Opening)\\s+" +
+                "(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|Account|Wallet|Bank|Card|Available|Avail\\.?)\\s+)*" +
+                "bal(?:ance)?(?:\\s+(?:was|is|of))?\\s*(?:[:=.-]\\s*)?"
+        val altPrefix =
+            "(?:Your\\s+)?(?:(?:Airtel\\s+Money|MTN\\s+(?:Mobile\\s+Money|MoMo)|Mobile\\s+Money|MoMo|Account|Wallet|Bank|Card)\\s+)*" +
+                "bal(?:ance)?\\s+(?:before|prior\\s+to)(?:\\s+(?:this\\s+)?(?:transaction|txn))?(?:\\s+(?:was|is|of))?\\s*(?:[:=.-]\\s*)?"
+
         val patterns = listOf(
-            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Service\\s+Charges?|Charges?|Fee)\\s*(?:is|of|[:=-])?\\s*(?:ZMW|ZMK|K)\\s*(\\d[\\d,]*(?:\\.\\d+)?)",
-            "(?:Transaction\\s+Fee|Txn\\.?\\s*Fee|Service\\s+Charges?|Charges?|Fee)\\s*(?:is|of|[:=-])?\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:ZMW|ZMK|K)\\b",
-            "(?:ZMW|ZMK|K)\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:fee|charge)\\b"
+            "$prevPrefix(?:ZMW|ZMK|K)\\s*([\\d,]+(?:\\.\\d+)?)",
+            "$prevPrefix([\\d,]+(?:\\.\\d+)?)\\s*(?:ZMW|ZMK|K)\\b",
+            "$altPrefix(?:ZMW|ZMK|K)\\s*([\\d,]+(?:\\.\\d+)?)",
+            "$altPrefix([\\d,]+(?:\\.\\d+)?)\\s*(?:ZMW|ZMK|K)\\b",
+            "$prevPrefix(?:ZMW|ZMK|K)?\\s*([\\d,]+\\.\\d{2})(?=\\s*(?:[.,;!?]|$|\\b(?:New|Curr|Avail|Fee|TID|Txn|Ref)\\b))"
         )
         for (regex in patterns) {
             val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
             if (m.find()) {
-                return Money.parseToMinor(m.group(1)).coerceAtLeast(0L)
+                val rawNum = m.group(1)?.replace(",", "")?.trim()?.trimEnd('.')
+                if (!rawNum.isNullOrBlank() && rawNum.toDoubleOrNull() != null) {
+                    val minor = Money.parseToMinor(rawNum)
+                    if (minor >= 0L) return minor
+                }
             }
         }
-        return 0L
+        return null
+    }
+
+    fun extractChargeBreakdown(normalized: String): ChargeBreakdown {
+        val claimedSpans = mutableListOf<IntRange>()
+
+        fun overlapsClaimed(start: Int, end: Int): Boolean {
+            return claimedSpans.any { span -> start < span.last && end > span.first }
+        }
+
+        fun extractFirstNonOverlapping(labelRegex: String, suffixKeyword: String? = null): Long {
+            val patterns = buildList {
+                add("(?:$labelRegex)\\s*(?:is|of|[:=-])?\\s*(?:ZMW|ZMK|K)\\s*(\\d[\\d,]*(?:\\.\\d+)?)")
+                add("(?:$labelRegex)\\s*(?:is|of|[:=-])?\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:ZMW|ZMK|K)\\b")
+                if (suffixKeyword != null) {
+                    add("(?:ZMW|ZMK|K)\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:$suffixKeyword)\\b")
+                }
+            }
+            for (regex in patterns) {
+                val m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(normalized)
+                while (m.find()) {
+                    if (!overlapsClaimed(m.start(), m.end())) {
+                        val value = Money.parseToMinor(m.group(1)).coerceAtLeast(0L)
+                        claimedSpans.add(m.start()..m.end())
+                        return value
+                    }
+                }
+            }
+            return 0L
+        }
+
+        val levyMinor = extractFirstNonOverlapping(
+            labelRegex = """Gov(?:ernment|t)?\.?\s*Levy|Mobile\s+Money\s+Levy|Excise\s+(?:Duty|Levy)|Levy|Tax|VAT""",
+            suffixKeyword = """levy|tax"""
+        )
+        val interestMinor = extractFirstNonOverlapping(
+            labelRegex = """Loan\s+Interest|Overdraft\s+Interest|Interest(?:\s+(?:Charged|Amount|Fee))?|Finance\s+Charge""",
+            suffixKeyword = """interest"""
+        )
+        val penaltyMinor = extractFirstNonOverlapping(
+            labelRegex = """Late\s+(?:Payment\s+)?Fee|Penalty(?:\s+Fee|\s+Charge)?|Arrears\s+Fee|Overdue\s+Fee|Default\s+Fee|Surcharge""",
+            suffixKeyword = """penalty|surcharge"""
+        )
+        val otherChargesMinor = extractFirstNonOverlapping(
+            labelRegex = """Processing\s+Fee|Ledger\s+Fee|Maintenance\s+Fee|Monthly\s+(?:Maintenance\s+|Account\s+)?Fee|Admin(?:istration)?\s+Fee|Bank\s+Charges?|Card\s+Fee|POS\s+Fee|Handling\s+Fee|Other\s+Charges?"""
+        )
+        val feeMinor = extractFirstNonOverlapping(
+            labelRegex = """Transaction\s+Fee|Txn\.?\s*Fee|Transfer\s+Fee|Withdrawal\s+Fee|Cash\s*Out\s+Fee|Service\s+Charges?|Commission|Charges?|Fee""",
+            suffixKeyword = """fee|charge"""
+        )
+
+        return ChargeBreakdown(
+            feeMinor = feeMinor,
+            levyMinor = levyMinor,
+            interestMinor = interestMinor,
+            penaltyMinor = penaltyMinor,
+            otherChargesMinor = otherChargesMinor
+        )
+    }
+
+    fun extractOptionalFeeMinor(normalized: String): Long {
+        return extractChargeBreakdown(normalized).feeMinor
     }
 
     fun extractOptionalDate(normalized: String): Long? {

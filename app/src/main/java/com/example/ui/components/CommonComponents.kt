@@ -52,41 +52,42 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.ReconciliationStatus
 import com.example.data.model.Transaction
 import com.example.ui.theme.AbsoluteBlack
 import com.example.ui.theme.AirtelRed
 import com.example.ui.theme.AirtelRedGlass
 import com.example.ui.theme.CashTeal
 import com.example.ui.theme.CashTealGlass
+import com.example.ui.theme.DeepBlack
+import com.example.ui.theme.DeepOceanBlue
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
-import com.example.ui.theme.GlassBorderBrush
-import com.example.ui.theme.GlassBorderDefault
-import com.example.ui.theme.GlassBorderTop
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.MtnYellow
-import com.example.ui.theme.MtnYellowGlass
-import com.example.ui.theme.MutedSilver
-import com.example.ui.theme.ObsidianCardGradient
-import com.example.ui.theme.ObsidianGlassChip
-import com.example.ui.theme.RestrainedGreen
-import com.example.ui.theme.RestrainedRed
-import com.example.ui.theme.RestrainedYellow
-import com.example.ui.theme.SoftWhite
-import com.example.ui.theme.SubtleGrey
-
-import com.example.ui.theme.DeepBlack
-import com.example.ui.theme.DeepOceanBlue
 import com.example.ui.theme.ElectricTurquoise
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldTeal
 import com.example.ui.theme.GlassBlue
+import com.example.ui.theme.GlassBorderBrush
+import com.example.ui.theme.GlassBorderDefault
+import com.example.ui.theme.GlassBorderTop
 import com.example.ui.theme.IceWhite
 import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.MtnYellow
+import com.example.ui.theme.MtnYellowGlass
 import com.example.ui.theme.MutedBlueGrey
+import com.example.ui.theme.MutedSilver
+import com.example.ui.theme.ObsidianCardGradient
+import com.example.ui.theme.ObsidianGlassChip
+import com.example.ui.theme.OceanAzure
+import com.example.ui.theme.RestrainedGreen
+import com.example.ui.theme.RestrainedRed
+import com.example.ui.theme.RestrainedYellow
 import com.example.ui.theme.ReversalAmber
 import com.example.ui.theme.SignalRed
+import com.example.ui.theme.SoftWhite
+import com.example.ui.theme.SubtleGrey
 
 @Composable
 fun AtmosphericGlassBackground(
@@ -256,6 +257,8 @@ fun ProviderBadge(
     val (glassBg, accentColor, label) = when (provider.uppercase()) {
         "AIRTEL" -> Triple(AirtelRedGlass, AirtelRed, "AIRTEL")
         "MTN" -> Triple(MtnYellowGlass, MtnYellow, "MTN")
+        "BANK" -> Triple(Color(0x2438BDF8), OceanAzure, "BANK")
+        "CARD" -> Triple(Color(0x2424D6CE), ElectricTurquoise, "CARD")
         "CASH" -> Triple(CashTealGlass, CashTeal, "CASH")
         else -> Triple(Color(0x20FFFFFF), SoftWhite, provider.uppercase())
     }
@@ -282,6 +285,41 @@ fun ProviderBadge(
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.6.sp,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+fun ReconciliationStatusBadge(
+    status: String,
+    modifier: Modifier = Modifier
+) {
+    val normalized = status.uppercase()
+    val (color, label) = when (normalized) {
+        ReconciliationStatus.VERIFIED -> EmeraldGreen to "Verified"
+        ReconciliationStatus.CALCULATED -> ElectricTurquoise to "Calculated"
+        ReconciliationStatus.ESTIMATED -> ReversalAmber to "Estimated"
+        ReconciliationStatus.PENDING -> ReversalAmber to "Pending"
+        ReconciliationStatus.UNRESOLVED, "DISCREPANCY" -> SignalRed to "Needs Review"
+        ReconciliationStatus.REVERSED -> ReversalAmber to "Reversed"
+        ReconciliationStatus.DUPLICATE -> MutedBlueGrey to "Duplicate"
+        else -> MutedBlueGrey to normalized.lowercase().replaceFirstChar { it.uppercase() }
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.14f))
+            .border(1.dp, color.copy(alpha = 0.38f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontFamily = DisplayFontFamily,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false
         )
@@ -430,6 +468,8 @@ fun TransactionDirectionAvatar(
     val providerColor = when (transaction.provider.uppercase()) {
         "AIRTEL" -> AirtelRed
         "MTN" -> MtnYellow
+        "BANK" -> OceanAzure
+        "CARD" -> ElectricTurquoise
         "CASH" -> CashTeal
         else -> ElectricTurquoise
     }
@@ -551,6 +591,8 @@ fun TransactionRowCard(
                             color = when (transaction.provider.uppercase()) {
                                 "AIRTEL" -> AirtelRed
                                 "MTN" -> MtnYellow
+                                "BANK" -> OceanAzure
+                                "CARD" -> ElectricTurquoise
                                 "CASH" -> CashTeal
                                 else -> MutedSilver
                             },
@@ -568,15 +610,25 @@ fun TransactionRowCard(
                     }
                     if (showReference && !transaction.transactionReference.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "TID: ${transaction.transactionReference}",
-                            color = MutedSilver.copy(alpha = 0.7f),
-                            fontFamily = MonoFontFamily,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "TID: ${transaction.transactionReference}",
+                                color = MutedSilver.copy(alpha = 0.7f),
+                                fontFamily = MonoFontFamily,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (transaction.reconciliationStatus == ReconciliationStatus.UNRESOLVED ||
+                                transaction.reconciliationStatus == ReconciliationStatus.ESTIMATED
+                            ) {
+                                ReconciliationStatusBadge(status = transaction.reconciliationStatus)
+                            }
+                        }
                     }
                 }
             }
@@ -596,11 +648,13 @@ fun TransactionRowCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 when {
                     isFailed -> Text("FAILED", color = SignalRed, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    transaction.reconciliationStatus == ReconciliationStatus.DUPLICATE -> Text("Duplicate", color = MutedBlueGrey, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    transaction.reconciliationStatus == ReconciliationStatus.UNRESOLVED -> Text("Unresolved", color = SignalRed, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     isReversal -> Text("Reversal", color = ReversalAmber, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     transaction.isInternalTransfer -> Text("Internal", color = ElectricTurquoise, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     isWithdrawal -> Text("Cash Out", color = SignalRed.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     isLoan -> Text("Loan", color = ReversalAmber, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    transaction.fee > 0 -> Text("+K${"%.2f".format(transaction.fee)} fee", color = SubtleGrey, fontSize = 10.sp)
+                    transaction.totalChargesMinor > 0L -> Text("+K${"%.2f".format(transaction.totalCharges)} charges", color = SubtleGrey, fontSize = 10.sp)
                     !showReference && !transaction.transactionReference.isNullOrBlank() && transaction.balanceAfterMinor == null -> Text(
                         transaction.transactionReference.take(10),
                         color = SubtleGrey,

@@ -42,15 +42,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.accounting.WalletIntegrityReport
+import com.example.data.accounting.WalletSequenceAuditResult
 import com.example.data.model.Money
+import com.example.data.model.WalletReconciliationStatus
 import com.example.ui.components.AtmosphericGlassBackground
 import com.example.ui.components.GlassBox
 import com.example.ui.components.ProviderBadge
+import com.example.ui.components.ReconciliationStatusBadge
 import com.example.ui.components.ScreenHeader
 import com.example.ui.theme.AirtelRed
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.ElectricIndigoLight
+import com.example.ui.theme.ElectricTurquoise
 import com.example.ui.theme.GlassBorderDefault
 import com.example.ui.theme.GlassBorderTop
 import com.example.ui.theme.MonoFontFamily
@@ -58,6 +62,7 @@ import com.example.ui.theme.MtnYellow
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianHeroGradient
 import com.example.ui.theme.ObsidianTrack
+import com.example.ui.theme.OceanAzure
 import com.example.ui.theme.RestrainedGreen
 import com.example.ui.theme.RestrainedRed
 import com.example.ui.theme.RestrainedYellow
@@ -91,7 +96,7 @@ fun AccountsScreen(
                 ScreenHeader(
                     titleLeading = "YOUR",
                     titleAccent = "WALLETS",
-                    subtitle = "Compare your SMS balance with your recorded total"
+                    subtitle = "Compare provider balances with your calculated ledger"
                 )
             }
 
@@ -99,7 +104,10 @@ fun AccountsScreen(
             item {
                 val aBal = state.metrics.airtelCalculatedBalance.coerceAtLeast(0.0)
                 val mBal = state.metrics.mtnCalculatedBalance.coerceAtLeast(0.0)
-                val sum = (aBal + mBal).coerceAtLeast(1.0)
+                val bBal = if (state.metrics.hasBankActivity) state.metrics.bankCalculatedBalance.coerceAtLeast(0.0) else 0.0
+                val cBal = if (state.metrics.hasCardActivity) state.metrics.cardCalculatedBalance.coerceAtLeast(0.0) else 0.0
+                val totalPositive = aBal + mBal + bBal + cBal
+                val sum = totalPositive.coerceAtLeast(1.0)
 
                 GlassBox(
                     modifier = Modifier.fillMaxWidth(),
@@ -114,10 +122,10 @@ fun AccountsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "TOTAL MOBILE MONEY",
+                                text = "TOTAL RECONCILED BALANCES",
                                 color = MutedSilver,
                                 style = MaterialTheme.typography.labelMedium,
-                                letterSpacing = 1.sp
+                                letterSpacing = 0.8.sp
                             )
                             Text(
                                 text = if (isBalancesHidden) "ZMW ••••••" else "ZMW ${"%,.2f".format(state.metrics.combinedBalance)}",
@@ -138,16 +146,22 @@ fun AccountsScreen(
                         ) {
                             if (aBal > 0) Box(modifier = Modifier.weight((aBal / sum).toFloat()).fillMaxSize().background(AirtelRed))
                             if (mBal > 0) Box(modifier = Modifier.weight((mBal / sum).toFloat()).fillMaxSize().background(MtnYellow))
+                            if (bBal > 0) Box(modifier = Modifier.weight((bBal / sum).toFloat()).fillMaxSize().background(OceanAzure))
+                            if (cBal > 0) Box(modifier = Modifier.weight((cBal / sum).toFloat()).fillMaxSize().background(ElectricTurquoise))
                         }
                         Spacer(modifier = Modifier.height(10.dp))
-                        val airtelShare = if (aBal + mBal > 0.0) ((aBal / (aBal + mBal)) * 100.0).roundToInt().coerceIn(0, 100) else 0
-                        val mtnShare = if (mBal > 0.0) (100 - airtelShare).coerceIn(0, 100) else 0
+                        val airtelShare = if (totalPositive > 0.0) ((aBal / totalPositive) * 100.0).roundToInt().coerceIn(0, 100) else 0
+                        val mtnShare = if (totalPositive > 0.0) ((mBal / totalPositive) * 100.0).roundToInt().coerceIn(0, 100) else 0
+                        val bankShare = if (totalPositive > 0.0 && bBal > 0.0) ((bBal / totalPositive) * 100.0).roundToInt().coerceIn(0, 100) else 0
+                        val cardShare = if (totalPositive > 0.0 && cBal > 0.0) ((cBal / totalPositive) * 100.0).roundToInt().coerceIn(0, 100) else 0
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            AllocationShareDot("Airtel Money", airtelShare, AirtelRed)
-                            AllocationShareDot("MTN MoMo", mtnShare, MtnYellow)
+                            AllocationShareDot("Airtel", airtelShare, AirtelRed)
+                            AllocationShareDot("MTN", mtnShare, MtnYellow)
+                            if (state.metrics.hasBankActivity) AllocationShareDot("Bank", bankShare, OceanAzure)
+                            if (state.metrics.hasCardActivity) AllocationShareDot("Card", cardShare, ElectricTurquoise)
                         }
                     }
                 }
@@ -156,6 +170,7 @@ fun AccountsScreen(
             // Airtel Money Glass Card
             item {
                 val airtelAcc = state.accounts.find { it.provider.equals("AIRTEL", ignoreCase = true) }
+                val audit = state.walletSequenceAudits["AIRTEL"]
                 AccountGlassReconciliationCard(
                     provider = "AIRTEL",
                     accountName = "Airtel Money Zambia",
@@ -165,8 +180,10 @@ fun AccountsScreen(
                     calculatedBalance = state.metrics.airtelCalculatedBalance,
                     diffMinor = state.metrics.airtelReconciliationDiffMinor,
                     hasReportedSms = airtelAcc?.lastReportedBalanceMinor != null,
-                    lastUpdate = airtelAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
+                    walletStatus = audit?.walletStatus ?: airtelAcc?.reconciliationStatus ?: WalletReconciliationStatus.UNRECONCILED,
+                    lastUpdate = (audit?.lastBalanceUpdate ?: airtelAcc?.lastBalanceUpdate)?.let { sdf.format(Date(it)) },
                     integrity = state.metrics.airtelIntegrity,
+                    auditResult = audit,
                     hideAmount = isBalancesHidden,
                     onReconcile = { onOpenReconcile("AIRTEL") },
                     onQuickMatchSms = { onQuickMatchSms("AIRTEL") }
@@ -176,6 +193,7 @@ fun AccountsScreen(
             // MTN MoMo Glass Card
             item {
                 val mtnAcc = state.accounts.find { it.provider.equals("MTN", ignoreCase = true) }
+                val audit = state.walletSequenceAudits["MTN"]
                 AccountGlassReconciliationCard(
                     provider = "MTN",
                     accountName = "MTN MoMo Zambia",
@@ -185,12 +203,100 @@ fun AccountsScreen(
                     calculatedBalance = state.metrics.mtnCalculatedBalance,
                     diffMinor = state.metrics.mtnReconciliationDiffMinor,
                     hasReportedSms = mtnAcc?.lastReportedBalanceMinor != null,
-                    lastUpdate = mtnAcc?.lastBalanceUpdate?.let { sdf.format(Date(it)) },
+                    walletStatus = audit?.walletStatus ?: mtnAcc?.reconciliationStatus ?: WalletReconciliationStatus.UNRECONCILED,
+                    lastUpdate = (audit?.lastBalanceUpdate ?: mtnAcc?.lastBalanceUpdate)?.let { sdf.format(Date(it)) },
                     integrity = state.metrics.mtnIntegrity,
+                    auditResult = audit,
                     hideAmount = isBalancesHidden,
                     onReconcile = { onOpenReconcile("MTN") },
                     onQuickMatchSms = { onQuickMatchSms("MTN") }
                 )
+            }
+
+            if (state.metrics.hasBankActivity) {
+                item {
+                    val bankAcc = state.accounts.find { it.provider.equals("BANK", ignoreCase = true) }
+                    val audit = state.walletSequenceAudits["BANK"]
+                    AccountGlassReconciliationCard(
+                        provider = "BANK",
+                        accountName = bankAcc?.accountName ?: "Bank Account",
+                        brandColor = OceanAzure,
+                        openingBalance = bankAcc?.openingBalance ?: 0.0,
+                        reportedBalance = state.metrics.bankReportedBalance,
+                        calculatedBalance = state.metrics.bankCalculatedBalance,
+                        diffMinor = state.metrics.bankReconciliationDiffMinor,
+                        hasReportedSms = bankAcc?.lastReportedBalanceMinor != null,
+                        walletStatus = audit?.walletStatus ?: bankAcc?.reconciliationStatus ?: WalletReconciliationStatus.UNRECONCILED,
+                        lastUpdate = (audit?.lastBalanceUpdate ?: bankAcc?.lastBalanceUpdate)?.let { sdf.format(Date(it)) },
+                        integrity = state.metrics.bankIntegrity,
+                        auditResult = audit,
+                        hideAmount = isBalancesHidden,
+                        onReconcile = { onOpenReconcile("BANK") },
+                        onQuickMatchSms = { onQuickMatchSms("BANK") }
+                    )
+                }
+            }
+
+            if (state.metrics.hasCardActivity) {
+                item {
+                    val cardAcc = state.accounts.find { it.provider.equals("CARD", ignoreCase = true) }
+                    val audit = state.walletSequenceAudits["CARD"]
+                    AccountGlassReconciliationCard(
+                        provider = "CARD",
+                        accountName = cardAcc?.accountName ?: "Debit / Credit Card",
+                        brandColor = ElectricTurquoise,
+                        openingBalance = cardAcc?.openingBalance ?: 0.0,
+                        reportedBalance = state.metrics.cardReportedBalance,
+                        calculatedBalance = state.metrics.cardCalculatedBalance,
+                        diffMinor = state.metrics.cardReconciliationDiffMinor,
+                        hasReportedSms = cardAcc?.lastReportedBalanceMinor != null,
+                        walletStatus = audit?.walletStatus ?: cardAcc?.reconciliationStatus ?: WalletReconciliationStatus.UNRECONCILED,
+                        lastUpdate = (audit?.lastBalanceUpdate ?: cardAcc?.lastBalanceUpdate)?.let { sdf.format(Date(it)) },
+                        integrity = state.metrics.cardIntegrity,
+                        auditResult = audit,
+                        hideAmount = isBalancesHidden,
+                        onReconcile = { onOpenReconcile("CARD") },
+                        onQuickMatchSms = { onQuickMatchSms("CARD") }
+                    )
+                }
+            }
+
+            if (!state.metrics.hasBankActivity || !state.metrics.hasCardActivity) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!state.metrics.hasBankActivity) {
+                            OutlinedButton(
+                                onClick = { onOpenReconcile("BANK") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("setup_bank_wallet_button"),
+                                border = BorderStroke(1.dp, OceanAzure.copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = OceanAzure),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Add Bank Balance", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (!state.metrics.hasCardActivity) {
+                            OutlinedButton(
+                                onClick = { onOpenReconcile("CARD") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("setup_card_wallet_button"),
+                                border = BorderStroke(1.dp, ElectricTurquoise.copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricTurquoise),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Add Card Balance", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
 
             // Educational Glass Guide Card
@@ -210,9 +316,9 @@ fun AccountsScreen(
                             Text("Why Balances Might Differ", color = SoftWhite, style = MaterialTheme.typography.titleSmall)
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                "• Latest SMS Balance: Updated automatically from your newest Airtel or MTN SMS.\n" +
-                                "• Calculated Balance: Your starting balance plus money in, minus money out.\n" +
-                                "• Mismatch: Happens if you had transactions before installing the app. Tap Update Balance to match them.",
+                                "• Confirmed Balance: Updated from your newest SMS or bank/card statement.\n" +
+                                "• Calculated Balance: Starting balance plus credits minus principal + all fees, levies, interest & penalties.\n" +
+                                "• Discrepancy: Flagged whenever fees conflict, an SMS is missing, or charges are unexplained.",
                                 color = MutedSilver,
                                 style = MaterialTheme.typography.bodySmall,
                                 lineHeight = 17.sp
@@ -255,14 +361,16 @@ private fun AccountGlassReconciliationCard(
     calculatedBalance: Double,
     diffMinor: Long,
     hasReportedSms: Boolean,
+    walletStatus: String,
     lastUpdate: String?,
     integrity: WalletIntegrityReport? = null,
+    auditResult: WalletSequenceAuditResult? = null,
     hideAmount: Boolean = false,
     onReconcile: () -> Unit,
     onQuickMatchSms: () -> Unit = {}
 ) {
     val diff = Money.toZmw(diffMinor)
-    val isBalanced = !hasReportedSms || diffMinor == 0L
+    val isBalanced = (!hasReportedSms || diffMinor == 0L) && walletStatus != WalletReconciliationStatus.DISCREPANCY
     val netMovement = calculatedBalance - openingBalance
 
     GlassBox(
@@ -293,35 +401,13 @@ private fun AccountGlassReconciliationCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (lastUpdate != null) {
-                            Text("Updated $lastUpdate", color = SubtleGrey, fontSize = 10.sp)
+                            Text("Last balance update: $lastUpdate", color = SubtleGrey, fontSize = 10.sp)
                         }
                     }
                 }
 
-                val statusColor = if (isBalanced) RestrainedGreen else RestrainedRed
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(statusColor.copy(alpha = 0.14f))
-                        .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isBalanced) Icons.Default.CheckCircle else Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = statusColor,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (isBalanced) "Matched" else "Mismatch",
-                        color = statusColor,
-                        fontFamily = DisplayFontFamily,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                ReconciliationStatusBadge(status = walletStatus)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -332,7 +418,7 @@ private fun AccountGlassReconciliationCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Latest SMS Balance",
+                        text = "Confirmed Balance",
                         color = SubtleGrey,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
@@ -342,7 +428,7 @@ private fun AccountGlassReconciliationCard(
                     Text(
                         text = when {
                             hideAmount -> "ZMW ••••"
-                            !hasReportedSms -> "No SMS yet"
+                            !hasReportedSms -> "Not confirmed"
                             else -> "ZMW ${"%,.2f".format(reportedBalance)}"
                         },
                         color = if (hasReportedSms) SoftWhite else MutedSilver,
@@ -392,7 +478,7 @@ private fun AccountGlassReconciliationCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (!isBalanced) {
+                if (diffMinor != 0L) {
                     Text(
                         text = if (hideAmount) "Diff: ••••" else "Diff: ZMW ${"%,.2f".format(diff)}",
                         color = RestrainedRed,
@@ -403,20 +489,24 @@ private fun AccountGlassReconciliationCard(
                 }
             }
 
-            if (!isBalanced && integrity != null && !hideAmount) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val isChainClean = !integrity.hasChainGaps
-                val noteColor = if (isChainClean) ElectricIndigoLight else RestrainedYellow
-                val diagnosticText = if (integrity.hasChainGaps) {
-                    val gapCount = integrity.chainBreaks.size
-                    val firstGap = integrity.chainBreaks.first()
-                    "$gapCount gap${if (gapCount == 1) "" else "s"} in SMS history (e.g. ${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "recent txn"})."
-                } else if (integrity.impliedOpeningFromLatestSmsMinor != null) {
-                    "All ${integrity.postedTransactionCount} recorded SMS match sequentially. Set starting balance to ${Money.format(integrity.impliedOpeningFromLatestSmsMinor)} or sync below."
-                } else {
-                    null
+            if (!isBalanced && !hideAmount) {
+                val candidateExplanations = auditResult?.candidateExplanations.orEmpty()
+                val diagnosticText = when {
+                    candidateExplanations.isNotEmpty() -> candidateExplanations.joinToString("\n• ", prefix = "• ")
+                    integrity?.hasChainGaps == true -> {
+                        val gapCount = integrity.chainBreaks.size
+                        val firstGap = integrity.chainBreaks.first()
+                        "$gapCount gap${if (gapCount == 1) "" else "s"} in SMS history (e.g. ${Money.format(firstGap.gapMinor)} before ${firstGap.currentReference ?: "recent txn"})."
+                    }
+                    integrity?.impliedOpeningFromLatestSmsMinor != null -> {
+                        "All ${integrity.postedTransactionCount} recorded SMS match sequentially. Set starting balance to ${Money.format(integrity.impliedOpeningFromLatestSmsMinor)} or sync below."
+                    }
+                    else -> null
                 }
                 if (diagnosticText != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val isChainClean = integrity?.hasChainGaps != true && candidateExplanations.isEmpty()
+                    val noteColor = if (isChainClean) ElectricIndigoLight else RestrainedYellow
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -446,7 +536,7 @@ private fun AccountGlassReconciliationCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            if (!isBalanced && hasReportedSms) {
+            if (diffMinor != 0L && hasReportedSms) {
                 Button(
                     onClick = onQuickMatchSms,
                     modifier = Modifier

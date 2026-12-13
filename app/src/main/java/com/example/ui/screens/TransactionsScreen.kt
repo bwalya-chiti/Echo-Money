@@ -262,7 +262,13 @@ fun TransactionsScreen(
                         }
                     }
 
-                    listOf("ALL" to "All Wallets", "AIRTEL" to "Airtel", "MTN" to "MTN").forEach { (code, label) ->
+                    listOf(
+                        "ALL" to "All Wallets",
+                        "AIRTEL" to "Airtel",
+                        "MTN" to "MTN",
+                        "BANK" to "Bank",
+                        "CARD" to "Card"
+                    ).forEach { (code, label) ->
                         FilterChipItem(
                             label = label,
                             isSelected = state.providerFilter == code,

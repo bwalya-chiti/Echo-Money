@@ -14,7 +14,7 @@ import java.util.Locale
  * K10.50 = 1050 minor units.
  * K0.01 = 1 minor unit.
  *
- * Eliminates IEEE 754 binary floating-point drift across ledger operations.
+ * Eliminates IEEE 754 binary floating-point drift across ledger and reconciliation operations.
  */
 object Money {
     const val MINOR_UNITS_PER_ZMW = 100L
@@ -51,21 +51,96 @@ object Money {
         }
     }
 
+    fun totalChargesMinor(
+        feeMinor: Long = 0L,
+        levyMinor: Long = 0L,
+        interestMinor: Long = 0L,
+        penaltyMinor: Long = 0L,
+        otherChargesMinor: Long = 0L
+    ): Long = feeMinor + levyMinor + interestMinor + penaltyMinor + otherChargesMinor
+
+    fun totalChargesMinor(txn: Transaction): Long =
+        totalChargesMinor(
+            feeMinor = txn.feeMinor,
+            levyMinor = txn.levyMinor,
+            interestMinor = txn.interestMinor,
+            penaltyMinor = txn.penaltyMinor,
+            otherChargesMinor = txn.otherChargesMinor
+        )
+
+    /**
+     * Exact deduction formula for outgoing transactions when confirmed balances bracket the event:
+     * Total Deduction = Previous Confirmed Balance - New Confirmed Balance.
+     */
+    fun calculateActualTotalDeductionMinor(previousBalanceMinor: Long, newBalanceMinor: Long): Long =
+        previousBalanceMinor - newBalanceMinor
+
+    /**
+     * Exact additional charges formula for outgoing transactions:
+     * Actual Additional Charges = Total Deduction - Principal Transaction Amount.
+     */
+    fun calculateActualAdditionalChargesMinor(
+        previousBalanceMinor: Long,
+        newBalanceMinor: Long,
+        principalAmountMinor: Long
+    ): Long = calculateActualTotalDeductionMinor(previousBalanceMinor, newBalanceMinor) - principalAmountMinor
+
+    /**
+     * Exact net credit formula for incoming transactions:
+     * Actual Net Credit = New Confirmed Balance - Previous Confirmed Balance.
+     */
+    fun calculateActualNetCreditMinor(previousBalanceMinor: Long, newBalanceMinor: Long): Long =
+        newBalanceMinor - previousBalanceMinor
+
     /**
      * Canonical single-source-of-truth wallet movement formula in exact minor units.
      * Must match AccountingEngine double-entry posting 1:1.
      */
-    fun walletDeltaMinor(status: String, direction: String, amountMinor: Long, feeMinor: Long): Long {
+    fun walletDeltaMinor(
+        status: String,
+        direction: String,
+        amountMinor: Long,
+        feeMinor: Long,
+        levyMinor: Long = 0L,
+        interestMinor: Long = 0L,
+        penaltyMinor: Long = 0L,
+        otherChargesMinor: Long = 0L,
+        reconciliationStatus: String = ReconciliationStatus.VERIFIED
+    ): Long {
+        if (reconciliationStatus == ReconciliationStatus.DUPLICATE) return 0L
         if ((status != "SUCCESSFUL" && status != "REVERSED") || amountMinor <= 0L) return 0L
+        val totalCharges = totalChargesMinor(feeMinor, levyMinor, interestMinor, penaltyMinor, otherChargesMinor)
         return when (direction.uppercase(Locale.ENGLISH)) {
-            "CREDIT" -> amountMinor - feeMinor
-            "DEBIT" -> -(amountMinor + feeMinor)
+            "CREDIT" -> amountMinor - totalCharges
+            "DEBIT" -> -(amountMinor + totalCharges)
             else -> 0L
         }
     }
 
+    fun walletDeltaMinor(status: String, direction: String, amountMinor: Long, feeMinor: Long): Long =
+        walletDeltaMinor(
+            status = status,
+            direction = direction,
+            amountMinor = amountMinor,
+            feeMinor = feeMinor,
+            levyMinor = 0L,
+            interestMinor = 0L,
+            penaltyMinor = 0L,
+            otherChargesMinor = 0L
+        )
+
     fun walletDeltaMinor(txn: Transaction): Long =
-        walletDeltaMinor(txn.status, txn.direction, txn.amountMinor, txn.feeMinor)
+        walletDeltaMinor(
+            status = txn.status,
+            direction = txn.direction,
+            amountMinor = txn.amountMinor,
+            feeMinor = txn.feeMinor,
+            levyMinor = txn.levyMinor,
+            interestMinor = txn.interestMinor,
+            penaltyMinor = txn.penaltyMinor,
+            otherChargesMinor = txn.otherChargesMinor,
+            reconciliationStatus = txn.reconciliationStatus
+        )
 
     fun format(minorUnits: Long, includeCurrency: Boolean = true): String {
         val symbols = DecimalFormatSymbols(Locale.ENGLISH)

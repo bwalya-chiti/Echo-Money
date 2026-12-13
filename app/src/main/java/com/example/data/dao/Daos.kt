@@ -9,14 +9,18 @@ import androidx.room.Update
 import com.example.data.model.Account
 import com.example.data.model.AppSetting
 import com.example.data.model.AuditEvent
+import com.example.data.model.BalanceAdjustment
 import com.example.data.model.Category
 import com.example.data.model.InternalTransfer
 import com.example.data.model.JournalEntry
 import com.example.data.model.JournalLine
 import com.example.data.model.ReconciliationDiscrepancy
+import com.example.data.model.ReconciliationRecord
 import com.example.data.model.SmsLog
+import com.example.data.model.TariffRule
 import com.example.data.model.Transaction
 import com.example.data.model.TransactionRelationship
+import com.example.data.model.WalletReconciliationStatus
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -51,11 +55,17 @@ interface AccountDao {
     @Query("UPDATE accounts SET openingBalanceMinor = :balanceMinor WHERE provider = :provider")
     suspend fun updateOpeningBalanceMinor(provider: String, balanceMinor: Long)
 
-    @Query("UPDATE accounts SET lastReportedBalanceMinor = :balanceMinor, lastBalanceUpdate = :timestamp, reconciledAt = :timestamp, isReconciled = 1 WHERE provider = :provider")
+    @Query("UPDATE accounts SET calculatedBalanceMinor = :calculatedBalanceMinor, reconciliationStatus = :reconciliationStatus WHERE provider = :provider")
+    suspend fun updateCalculatedAndStatus(provider: String, calculatedBalanceMinor: Long, reconciliationStatus: String)
+
+    @Query("UPDATE accounts SET lastReportedBalanceMinor = :balanceMinor, calculatedBalanceMinor = :balanceMinor, lastBalanceUpdate = :timestamp, reconciledAt = :timestamp, reconciliationStatus = 'VERIFIED', isReconciled = 1 WHERE provider = :provider")
     suspend fun markReconciledMinor(provider: String, balanceMinor: Long, timestamp: Long)
 
-    @Query("UPDATE accounts SET openingBalanceMinor = 0, lastReportedBalanceMinor = NULL, lastBalanceUpdate = NULL, isReconciled = 1, reconciledAt = NULL WHERE provider = :provider")
+    @Query("UPDATE accounts SET openingBalanceMinor = 0, lastReportedBalanceMinor = NULL, calculatedBalanceMinor = 0, lastBalanceUpdate = NULL, reconciliationStatus = 'UNRECONCILED', isReconciled = 1, reconciledAt = NULL WHERE provider = :provider")
     suspend fun resetAccountBalances(provider: String)
+
+    @Query("UPDATE accounts SET isReconciled = :isReconciled, reconciliationStatus = :reconciliationStatus WHERE provider = :provider")
+    suspend fun updateReconciliationState(provider: String, isReconciled: Boolean, reconciliationStatus: String)
 
     @Query("UPDATE accounts SET isReconciled = :isReconciled WHERE provider = :provider")
     suspend fun updateIsReconciled(provider: String, isReconciled: Boolean)
@@ -79,6 +89,9 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions ORDER BY transactionDate DESC")
     suspend fun getAllTransactions(): List<Transaction>
+
+    @Query("SELECT * FROM transactions WHERE UPPER(provider) = UPPER(:provider) ORDER BY transactionDate ASC, id ASC")
+    suspend fun getTransactionsForProviderChronological(provider: String): List<Transaction>
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getTransactionById(id: Long): Transaction?
@@ -235,6 +248,63 @@ interface ReconciliationDiscrepancyDao {
 
     @Query("DELETE FROM reconciliation_discrepancies")
     suspend fun deleteAllDiscrepancies()
+}
+
+@Dao
+interface TariffRuleDao {
+    @Query("SELECT * FROM tariff_rules ORDER BY provider ASC, minimumAmountMinor ASC")
+    fun getAllTariffRulesFlow(): Flow<List<TariffRule>>
+
+    @Query("SELECT * FROM tariff_rules WHERE isActive = 1 ORDER BY provider ASC, minimumAmountMinor ASC")
+    suspend fun getActiveTariffRules(): List<TariffRule>
+
+    @Query("SELECT * FROM tariff_rules WHERE UPPER(provider) = UPPER(:provider) AND isActive = 1 ORDER BY minimumAmountMinor ASC")
+    suspend fun getActiveTariffRulesForProvider(provider: String): List<TariffRule>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTariffRule(rule: TariffRule): Long
+
+    @Update
+    suspend fun updateTariffRule(rule: TariffRule)
+
+    @Query("DELETE FROM tariff_rules WHERE id = :id")
+    suspend fun deleteTariffRule(id: Long)
+
+    @Query("DELETE FROM tariff_rules")
+    suspend fun deleteAllTariffRules()
+}
+
+@Dao
+interface ReconciliationRecordDao {
+    @Query("SELECT * FROM reconciliation_records ORDER BY createdAt DESC")
+    fun getAllRecordsFlow(): Flow<List<ReconciliationRecord>>
+
+    @Query("SELECT * FROM reconciliation_records WHERE UPPER(provider) = UPPER(:provider) ORDER BY createdAt DESC")
+    suspend fun getRecordsForProvider(provider: String): List<ReconciliationRecord>
+
+    @Query("SELECT * FROM reconciliation_records WHERE transactionId = :transactionId ORDER BY createdAt DESC")
+    suspend fun getRecordsForTransaction(transactionId: Long): List<ReconciliationRecord>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecord(record: ReconciliationRecord): Long
+
+    @Query("DELETE FROM reconciliation_records")
+    suspend fun deleteAllRecords()
+}
+
+@Dao
+interface BalanceAdjustmentDao {
+    @Query("SELECT * FROM balance_adjustments ORDER BY timestamp DESC")
+    fun getAllAdjustmentsFlow(): Flow<List<BalanceAdjustment>>
+
+    @Query("SELECT * FROM balance_adjustments WHERE UPPER(provider) = UPPER(:provider) ORDER BY timestamp DESC")
+    suspend fun getAdjustmentsForProvider(provider: String): List<BalanceAdjustment>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAdjustment(adjustment: BalanceAdjustment): Long
+
+    @Query("DELETE FROM balance_adjustments")
+    suspend fun deleteAllAdjustments()
 }
 
 @Dao
